@@ -17,6 +17,7 @@ from tikstractormf._backend import (
     is_transient_error,
 )
 from tikstractormf._parsing import parse_item, parse_profile_html, parse_story_item
+from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, Post, Profile
 from tikstractormf.rate_limit import (
     ApiRateLimiter,
@@ -220,20 +221,10 @@ class TiktokAPI:
         if self._client:
             return self._client
         self._owns_client = True
-        # Send ALL cookies as a raw Cookie header, like gallery-dl/urllib3.
-        # httpx filters cookies by domain and may drop the second msToken,
-        # which breaks TikTok's CDN signature.
-        cookie_parts = [
-            f"{getattr(c, 'name', '')}={getattr(c, 'value', '')}"
-            for c in (self.cookies or ())
-        ]
-        cookie_header = "; ".join(cookie_parts)
-        headers = {"Cookie": cookie_header} if cookie_header else {}
         if self.impersonate:
             self._client = CurlClient(
                 impersonate=self.impersonate,
                 cookies=None,
-                headers=headers,
                 connect_timeout=5.0,
                 total_timeout=max(30.0, self.timeout * 2),
             )
@@ -241,7 +232,6 @@ class TiktokAPI:
         site_timeout = httpx.Timeout(connect=5.0, read=self.timeout, write=10.0, pool=5.0)
         self._client = httpx.Client(
             cookies=None,
-            headers=headers,
             timeout=site_timeout,
             follow_redirects=True,
             http2=True,
@@ -258,7 +248,16 @@ class TiktokAPI:
         last_exc: BaseException | None = None
         for attempt in range(max_retries + 1):
             try:
-                resp = client.request(method, url, **kwargs)
+                request_kwargs = dict(kwargs)
+                headers = dict(request_kwargs.pop("headers", {}) or {})
+                for header_name in list(headers):
+                    if header_name.lower() == "cookie":
+                        headers.pop(header_name)
+                cookie_header = cookie_header_for_url(self.cookies, url)
+                if cookie_header:
+                    headers["Cookie"] = cookie_header
+                request_kwargs["headers"] = headers
+                resp = client.request(method, url, **request_kwargs)
             except Exception as exc:
                 if attempt < max_retries and is_transient_error(exc):
                     last_exc = exc

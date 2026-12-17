@@ -29,6 +29,7 @@ from tikstractormf._backend import (
     is_transient_error,
 )
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
+from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, sanitize_filename
 from tikstractormf.rate_limit import BatchCooldownLimiter
 
@@ -168,16 +169,13 @@ _CDN_CURL_TIMEOUT = (15.0, 900.0)
 
 
 def _build_download_client(
-    *, impersonate: str | None, headers: dict[str, str], cookies: Any = None
+    *, impersonate: str | None, headers: dict[str, str]
 ) -> StreamClient:
     """Create the CDN client: Chrome impersonation when asked, else httpx."""
-    # Send all cookies as a raw Cookie header (gallery-dl style).
-    cookie_parts = [f"{getattr(c, 'name', '')}={getattr(c, 'value', '')}"
-                    for c in (cookies or ())]
-    cookie_str = "; ".join(p for p in cookie_parts if "=" in p)
     merged = dict(headers)
-    if cookie_str:
-        merged["Cookie"] = cookie_str
+    # Cookies are scoped per request in download_media. Do not put a global
+    # Cookie header on a reusable client: media URLs can use different CDNs.
+    merged.pop("Cookie", None)
     if impersonate:
         return CurlClient(
             impersonate=impersonate,
@@ -408,7 +406,7 @@ def download_media(
     close_client = False
     if client is None:
         client = _build_download_client(
-            impersonate=impersonate, headers=CDN_HEADERS, cookies=cookies
+            impersonate=impersonate, headers=CDN_HEADERS
         )
         close_client = True
 
@@ -421,8 +419,9 @@ def download_media(
     tmp = out.with_name(out.name + ".part")
     last_exc: BaseException | None = None
     urls_to_try = [media.url] + [
-        u for u in getattr(media, "fallback_urls", []) or []
-        if u and u != media.url
+        u
+        for u in getattr(media, "fallback_urls", []) or []
+        if u and u != media.url and is_valid_media_url(u)
     ]
     saved_403_for_media = False
     counter = consecutive_403 if consecutive_403 is not None else _DEFAULT_CONSECUTIVE_403
@@ -439,16 +438,12 @@ def download_media(
                     req_headers["Referer"] = "https://www.tiktok.com/"
                 if headers:
                     req_headers.update(headers)
-                cookie_str = None
-                if cookies is not None:
-                    try:
-                        parts = [
-                            f"{getattr(c, 'name', '')}={getattr(c, 'value', '')}"
-                            for c in (cookies or ())
-                        ]
-                        cookie_str = "; ".join(p for p in parts if "=" in p)
-                    except Exception:
-                        cookie_str = None
+                for header_name in list(req_headers):
+                    if header_name.lower() == "cookie":
+                        req_headers.pop(header_name)
+                cookie_str = cookie_header_for_url(
+                    cookies, download_url, forward_tiktok_cdn_tokens=True
+                )
                 if cookie_str:
                     req_headers["Cookie"] = cookie_str
                 try:
