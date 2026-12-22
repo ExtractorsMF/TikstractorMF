@@ -17,6 +17,7 @@ from tikstractormf._backend import (
     is_transient_error,
 )
 from tikstractormf._parsing import parse_item, parse_profile_html, parse_story_item
+from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, Post, Profile
 from tikstractormf.rate_limit import (
     ApiRateLimiter,
@@ -84,6 +85,7 @@ class TiktokAPI:
         rate_limit_config: RateLimitConfig | None = None,
         extract_audio: bool = False,
         verbose: bool = False,
+        stop_on_restriction: bool = False,
     ):
         if isinstance(cookies, (str, Path)):
             from tikstractormf.auth import load_netscape_cookies
@@ -94,6 +96,7 @@ class TiktokAPI:
         self._client: Any = None
         self._owns_client = False
         self.rate_limit_config = rate_limit_config or RateLimitConfig()
+        self.stop_on_restriction = stop_on_restriction
         self.extract_audio = extract_audio
         self.verbose = verbose
         self._api_limiter = ApiRateLimiter(
@@ -220,20 +223,10 @@ class TiktokAPI:
         if self._client:
             return self._client
         self._owns_client = True
-        # Send ALL cookies as a raw Cookie header, like gallery-dl/urllib3.
-        # httpx filters cookies by domain and may drop the second msToken,
-        # which breaks TikTok's CDN signature.
-        cookie_parts = [
-            f"{getattr(c, 'name', '')}={getattr(c, 'value', '')}"
-            for c in (self.cookies or ())
-        ]
-        cookie_header = "; ".join(cookie_parts)
-        headers = {"Cookie": cookie_header} if cookie_header else {}
         if self.impersonate:
             self._client = CurlClient(
                 impersonate=self.impersonate,
                 cookies=None,
-                headers=headers,
                 connect_timeout=5.0,
                 total_timeout=max(30.0, self.timeout * 2),
             )
@@ -241,7 +234,6 @@ class TiktokAPI:
         site_timeout = httpx.Timeout(connect=5.0, read=self.timeout, write=10.0, pool=5.0)
         self._client = httpx.Client(
             cookies=None,
-            headers=headers,
             timeout=site_timeout,
             follow_redirects=True,
             http2=True,
@@ -251,20 +243,36 @@ class TiktokAPI:
     def _request_with_rate_limit(self, method: str, url: str, *,
                                  rate_limit: bool = True, **kwargs) -> Any:
         client = self._get_client()
+        if self.stop_on_restriction:
+            flag = "allow_redirects" if isinstance(client, CurlClient) else "follow_redirects"
+            kwargs[flag] = False
         if rate_limit and self.rate_limit_config.enabled:
             self._api_limiter.wait()
-        max_retries = self.rate_limit_config.max_retries
+        max_retries = 0 if self.stop_on_restriction else self.rate_limit_config.max_retries
         base = self.rate_limit_config.backoff_base
         last_exc: BaseException | None = None
         for attempt in range(max_retries + 1):
             try:
-                resp = client.request(method, url, **kwargs)
+                request_kwargs = dict(kwargs)
+                headers = dict(request_kwargs.pop("headers", {}) or {})
+                for header_name in list(headers):
+                    if header_name.lower() == "cookie":
+                        headers.pop(header_name)
+                cookie_header = cookie_header_for_url(self.cookies, url)
+                if cookie_header:
+                    headers["Cookie"] = cookie_header
+                request_kwargs["headers"] = headers
+                resp = client.request(method, url, **request_kwargs)
             except Exception as exc:
                 if attempt < max_retries and is_transient_error(exc):
                     last_exc = exc
                     backoff_sleep(attempt, base=base)
                     continue
                 raise
+            if self.stop_on_restriction:
+                from tikstractormf.safety import check_response
+
+                check_response(resp)
             from tikstractormf._backend import is_retryable_status
             if is_retryable_status(resp.status_code):
                 if resp.status_code == 429:
@@ -300,6 +308,10 @@ class TiktokAPI:
         except Exception:
             return None
         html = str(resp.text)
+        if self.stop_on_restriction and 'id="cs"' in html:
+            from tikstractormf.safety import SiteRestriction
+
+            raise SiteRestriction("challenge_required: site restriction")
         # If TikTok served a JS challenge instead of rehydration data, solve it
         # and retry once (gallery-dl behaviour).
         if "__UNIVERSAL_DATA_FOR_REHYDRATION__" not in html and 'id="cs"' in html:
@@ -373,6 +385,10 @@ class TiktokAPI:
             )
             # JS challenge handling: if served a challenge, solve and retry once.
             text_body = getattr(resp, "text", "")
+            if self.stop_on_restriction and 'id="cs"' in text_body:
+                from tikstractormf.safety import SiteRestriction
+
+                raise SiteRestriction("challenge_required: site restriction")
             if (
                 resp.status_code == 200
                 and "__UNIVERSAL_DATA_FOR_REHYDRATION__" not in text_body
@@ -399,6 +415,8 @@ class TiktokAPI:
                     except Exception:
                         pass
         except Exception:
+            if self.stop_on_restriction:
+                raise
             # Rehydrated URL unavailable (e.g. 403): fall back to the
             # downloadAddr/playAddr captured in the item_list payload.
             if item:
@@ -657,21 +675,29 @@ class TiktokAPI:
                 total_page = len(page_ids)
                 workers = max(1, min(concurrency, total_page))
                 done_page = 0
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    futures = {ex.submit(_fetch_one, pid): pid for pid in page_ids}
-                    for fut in as_completed(futures):
-                        pid, post = fut.result()
-                        done_page += 1
-                        done_total += 1
-                        if done_page == total_page or done_page % 5 == 0:
-                            if self.verbose:
-                                _warn(f"fetching posts… {done_total}/{len(candidate_ids)}")
-                        if post and post.id not in seen_ids:
-                            seen_ids.add(post.id)
-                            posts.append(post)
-                            yield post
-                        elif not post:
-                            report.unparsed += 1
+                def _ordered_results(ids=page_ids, worker_count=workers):
+                    if self.stop_on_restriction:
+                        # No queued requests may remain after a 403/429.
+                        for pid in ids:
+                            yield _fetch_one(pid)
+                    else:
+                        with ThreadPoolExecutor(max_workers=worker_count) as ex:
+                            futures = {ex.submit(_fetch_one, pid): pid for pid in ids}
+                            for fut in as_completed(futures):
+                                yield fut.result()
+
+                for _pid, post in _ordered_results():
+                    done_page += 1
+                    done_total += 1
+                    if done_page == total_page or done_page % 5 == 0:
+                        if self.verbose:
+                            _warn(f"fetching posts… {done_total}/{len(candidate_ids)}")
+                    if post and post.id not in seen_ids:
+                        seen_ids.add(post.id)
+                        posts.append(post)
+                        yield post
+                    elif not post:
+                        report.unparsed += 1
 
             if limit is not None and len(candidate_ids) >= limit:
                 break
