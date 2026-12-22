@@ -23,6 +23,15 @@ uv pip install -e ".[antibot]"      # TLS impersonation
 uv pip install -e ".[browser]"      # Playwright + cookies
 ```
 
+## Safe orchestration
+
+`--stop-on-restriction` is intended for schedulers: it disables internal API
+and CDN retries, alternative CDN URLs, automatic refresh after 403, and queued
+parallel requests. HTTP 401/403/429 and detected account challenges stop the
+run with a nonzero exit. The default interactive behavior is unchanged.
+In safe mode API redirects are not followed automatically. Login and challenge
+redirects stop the run; `Retry-After` is reported in seconds when available.
+
 ## Quickstart
 
 Library:

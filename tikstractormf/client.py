@@ -58,6 +58,7 @@ class Tiktokscraper:
         diagnostics_dir: str | Path | None = None,
         with_audio: bool = False,
         verbose: bool = False,
+        stop_on_restriction: bool = False,
     ):
         if isinstance(cookies, (str, Path)):
             cookies = load_netscape_cookies(cookies)
@@ -84,6 +85,7 @@ class Tiktokscraper:
         self.diagnostics_dir = diagnostics_dir
         self.with_audio = with_audio
         self.verbose = verbose
+        self.stop_on_restriction = stop_on_restriction
         self._consecutive_403: list[int] = [0]
         self._ledgers: dict[str, DownloadLedger] = {}
         self._download_client: Any = None
@@ -106,6 +108,7 @@ class Tiktokscraper:
             cookies, impersonate=impersonate, timeout=timeout, rate_limit_config=cfg,
             extract_audio=with_audio,
             verbose=verbose,
+            stop_on_restriction=stop_on_restriction,
         )
 
     # --- API delegada ---
@@ -155,11 +158,10 @@ class Tiktokscraper:
         if self._download_client is None:
             from tikstractormf.downloader import CDN_HEADERS, _build_download_client
 
-            # Prefer the CookieJar (with rotated msToken captured from item_list)
-            # over the empty httpx cookie jar. gallery-dl keeps one live session.
-            cookies = self.cookies
+            # download_media scopes the cookie header to each CDN URL; the
+            # reusable client deliberately has no global cookie jar.
             self._download_client = _build_download_client(
-                impersonate=self.impersonate, headers=CDN_HEADERS, cookies=cookies
+                impersonate=self.impersonate, headers=CDN_HEADERS
             )
         return self._download_client
 
@@ -197,6 +199,7 @@ class Tiktokscraper:
             diagnostics_dir=diag,
             skip_on_403=skip_on_403,
             consecutive_403=self._consecutive_403,
+            stop_on_restriction=self.stop_on_restriction,
         )
 
     def _ledger_for(self, dest: str | Path) -> DownloadLedger | None:
@@ -235,6 +238,8 @@ class Tiktokscraper:
         if download_concurrency is not None:
             concurrency = download_concurrency
         if concurrency is None or concurrency < 1:
+            concurrency = 1
+        if self.stop_on_restriction:
             concurrency = 1
 
         def _one(m: Media) -> DownloadOutcome:
@@ -291,6 +296,7 @@ class Tiktokscraper:
             diagnostics_dir=diag,
             skip_on_403=skip_on_403,
             consecutive_403=self._consecutive_403,
+            stop_on_restriction=self.stop_on_restriction,
         )
 
     def close(self) -> None:

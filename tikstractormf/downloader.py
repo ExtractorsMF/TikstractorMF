@@ -328,6 +328,7 @@ def download_media(
     diagnostics_dir: str | Path | None = None,
     skip_on_403: bool = False,
     consecutive_403: list[int] | None = None,
+    stop_on_restriction: bool = False,
 ) -> DownloadOutcome:
     """Download a Media to dest.
 
@@ -423,11 +424,13 @@ def download_media(
         for u in getattr(media, "fallback_urls", []) or []
         if u and u != media.url and is_valid_media_url(u)
     ]
+    if stop_on_restriction:
+        urls_to_try = [media.url]
     saved_403_for_media = False
     counter = consecutive_403 if consecutive_403 is not None else _DEFAULT_CONSECUTIVE_403
     try:
         for url_idx, download_url in enumerate(urls_to_try):
-            for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+            for attempt in range(1, (1 if stop_on_restriction else _DOWNLOAD_ATTEMPTS) + 1):
                 # Build per-request headers: CDN defaults + specific Referer +
                 # caller overrides. Cookies are sent both by the client jar and
                 # as a raw Cookie header (gallery-dl style) when available.
@@ -448,6 +451,10 @@ def download_media(
                     req_headers["Cookie"] = cookie_str
                 try:
                     with client.stream("GET", download_url, headers=req_headers) as r:
+                        if stop_on_restriction:
+                            from tikstractormf.safety import check_response
+
+                            check_response(r, media=True)
                         if r.status_code >= 400:
                             try:
                                 r.read()
@@ -469,6 +476,8 @@ def download_media(
                 except Exception as e:
                     last_exc = e
                     tmp.unlink(missing_ok=True)
+                    if stop_on_restriction:
+                        raise
                     retryable = is_transient_error(e) or _is_forbidden(e)
                     # Persist the first 403 for diagnosis.
                     if _is_forbidden(e) and not saved_403_for_media and diagnostics_dir is not None:
@@ -544,6 +553,7 @@ def download_profile_pic(
     diagnostics_dir: str | Path | None = None,
     skip_on_403: bool = False,
     consecutive_403: list[int] | None = None,
+    stop_on_restriction: bool = False,
 ) -> DownloadOutcome:
     """Download profile pic with id f"{username}_profile"."""
     import hashlib
@@ -588,6 +598,7 @@ def download_profile_pic(
             ledger=ledger, adopt_existing=adopt_existing, headers=headers, cookies=cookies,
             diagnostics_dir=diagnostics_dir, skip_on_403=skip_on_403,
             consecutive_403=consecutive_403,
+            stop_on_restriction=stop_on_restriction,
         )
     return download_media(
         media, dest, client=client, impersonate=impersonate, limiter=limiter,
@@ -596,4 +607,5 @@ def download_profile_pic(
         adopt_existing=adopt_existing, headers=headers, cookies=cookies,
         diagnostics_dir=diagnostics_dir, skip_on_403=skip_on_403,
         consecutive_403=consecutive_403,
+        stop_on_restriction=stop_on_restriction,
     )

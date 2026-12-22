@@ -208,6 +208,10 @@ def main(
         "--get-urls",
         help="Print the media URLs instead of downloading (dry run)",
     ),
+    stop_on_restriction: bool = typer.Option(
+        False, "--stop-on-restriction",
+        help="Fail closed on site restrictions; no retries or parallel requests",
+    ),
     verbose: bool = typer.Option(
         False,
         "--verbose",
@@ -360,6 +364,7 @@ def main(
         no_adopt_existing=no_adopt_existing,
         get_urls=get_urls,
         verbose=verbose,
+        stop_on_restriction=stop_on_restriction,
     )
 
 
@@ -405,8 +410,10 @@ def _execute_scrape(
     include_posts: bool = True,
     include_stories: bool = True,
     include_profile: bool = True,
+    stop_on_restriction: bool = False,
 ) -> None:
     from tikstractormf.client import Tiktokscraper
+    from tikstractormf.safety import SiteRestriction
 
     if audio_only:
         with_audio = True
@@ -421,6 +428,7 @@ def _execute_scrape(
         diagnostics_dir=diagnostics_dir,
         with_audio=with_audio,
         verbose=verbose,
+        stop_on_restriction=stop_on_restriction,
     )
     adopt_existing = not no_adopt_existing
     # resolve directory_template -> final dest
@@ -508,11 +516,15 @@ def _execute_scrape(
                             f"[yellow]  {media.id} blocked (403): skipped[/yellow]",
                             soft_wrap=True,
                         )
-                    else:
+                    elif not stop_on_restriction or outcome.status is DownloadStatus.DOWNLOADED:
                         console.print(f"  {media.id} -> {outcome.path}", soft_wrap=True)
                     break
                 except Exception as e:
-                    if (not refreshed) and (_is_forbidden(e) or _url_expired(media.url)):
+                    if (
+                        not stop_on_restriction
+                        and not refreshed
+                        and (_is_forbidden(e) or _url_expired(media.url))
+                    ):
                         refreshed = True
                         try:
                             fresh_post = scraper.api._fetch_post_from_page(
@@ -564,7 +576,10 @@ def _execute_scrape(
                         if get_urls:
                             console.print(media.url, soft_wrap=True)
                             continue
-                        futures.append(ex.submit(_download_one, post, media))
+                        if stop_on_restriction:
+                            _download_one(post, media)
+                        else:
+                            futures.append(ex.submit(_download_one, post, media))
             # Stories: always include audio (not optional)
             if include_stories:
                 for story in scraper.iter_stories(
@@ -587,7 +602,10 @@ def _execute_scrape(
                         if get_urls:
                             console.print(media.url, soft_wrap=True)
                             continue
-                        futures.append(ex.submit(_download_one, story, media))
+                        if stop_on_restriction:
+                            _download_one(story, media)
+                        else:
+                            futures.append(ex.submit(_download_one, story, media))
             for f in futures:
                 f.result()
 
@@ -615,7 +633,8 @@ def _execute_scrape(
                         overwrite=overwrite, skip_on_403=skip_on_403,
                     )
                     report.profile_pic = outcome.path is not None
-                    console.print(f"  {username}_profile -> {outcome.path}", soft_wrap=True)
+                    if not stop_on_restriction or outcome.status is DownloadStatus.DOWNLOADED:
+                        console.print(f"  {username}_profile -> {outcome.path}", soft_wrap=True)
                 except Exception as exc:
                     report.profile_pic = False
                     err_console.print(f"[yellow]  profile pic failed: {exc}[/yellow]")
@@ -630,6 +649,9 @@ def _execute_scrape(
             _report_scrape(report)
 
 
+    except SiteRestriction as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
     finally:
         scraper.close()
 
