@@ -263,6 +263,9 @@ def _execute_scrape(
                         if audio_only and media.type != "audio":
                             report.filtered += 1
                             continue
+                        if media.type == "audio" and not with_audio:
+                            report.filtered += 1
+                            continue
                         if get_urls:
                             console.print(media.url, soft_wrap=True)
                             continue
