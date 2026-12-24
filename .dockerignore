@@ -16,3 +16,6 @@ cookies.txt
 *cookies*.txt
 scripts/sniff_log.json
 scripts/*_requests*.json
+.agents/
+AGENTS.md
+skills-lock.json

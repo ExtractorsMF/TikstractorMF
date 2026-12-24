@@ -1,0 +1,89 @@
+{
+  "skills": {
+    "api-research": {
+      "commit": "2f36161cc7fe6a7ecfabc523c321c80f3cfd1c5b",
+      "computedHash": "66799f7ee54cb7697775d536307733e2ed671e25b7ad48a31ecac638a4253649",
+      "skillPath": "plugins/api-research/skills/SKILL.md",
+      "source": "daydreamsai/skills-market",
+      "sourceType": "github"
+    },
+    "async-python-patterns": {
+      "commit": "b7bfe79fde3152296515e75c97d45edc59a73361",
+      "computedHash": "d67100fd7366311244c35cc25ffccd12e950bbbda2528b91785129495269b7fd",
+      "skillPath": "plugins/python-development/skills/async-python-patterns/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "ci-cd-and-automation": {
+      "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+      "computedHash": "8d7a53d810223af93c5e5d6b7fe30e49abc760e11134849a6cd4ad7b727ba2e1",
+      "skillPath": "skills/ci-cd-and-automation/SKILL.md",
+      "source": "addyosmani/agent-skills",
+      "sourceType": "github"
+    },
+    "clean-architecture": {
+      "commit": "a060189f9381540537d899f44761ed08e5e7fa53",
+      "computedHash": "16c740b7d76c50c96cd007c76109c9a43ab22af7132bd434b8931c3235e45a97",
+      "skillPath": "clean-architecture/SKILL.md",
+      "source": "wondelai/skills",
+      "sourceType": "github"
+    },
+    "documentation-writer": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "b2de0a266264b7a994d9bf1b771d3b35ab3780d16ccd658ffceb2936d3df1db6",
+      "skillPath": "skills/documentation-writer/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "python-best-practices": {
+      "commit": "2921eb8a685a2589c4c3e6ecbc8eaa12ffadde73",
+      "computedHash": "89c23e10d94d0eda65ee2be49dff4d7008f9eee0c51e917d6212f089d946dec7",
+      "skillPath": ".claude/skills/python-best-practices/SKILL.md",
+      "source": "alleneubank/claude-code",
+      "sourceType": "github"
+    },
+    "python-error-handling": {
+      "commit": "b7bfe79fde3152296515e75c97d45edc59a73361",
+      "computedHash": "1f1da6dd6e89c36d28660728512bcb93b17d4f210ddfa727e1b519147fea20b9",
+      "skillPath": "plugins/python-development/skills/python-error-handling/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "python-packaging": {
+      "commit": "b7bfe79fde3152296515e75c97d45edc59a73361",
+      "computedHash": "4e9803c12a046de6aebda1ce337779affb69fb9cc9233fee8c944c3659ae2b0a",
+      "skillPath": "plugins/python-development/skills/python-packaging/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "solid-principles": {
+      "commit": "a4df6472611513893a602e5cfe48a75a0a43f75f",
+      "computedHash": "65b2b910ecd234b09c9c6b95616df5bb45e0a3f00c3124c796697e892e08cddb",
+      "skillPath": "plugins/core/skills/solid-principles/SKILL.md",
+      "source": "TheBushidoCollective/han",
+      "sourceType": "github"
+    },
+    "typesafe-ai": {
+      "commit": "302eea662c54bca6730873fe245bec1d69ebc23d",
+      "computedHash": "a6d55f954bdee91ffcb208c42fe31cfba71594bc4d6bf63c0fed22bdb81df3d9",
+      "skillPath": "skills/typesafe-ai/SKILL.md",
+      "source": "typesafe-ai/skills",
+      "sourceType": "github"
+    },
+    "using-git-worktrees": {
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "computedHash": "1aea61c0f08ae7f0453b95396c792cd2a78c852bc0047b86dc7d343a381e6679",
+      "skillPath": "skills/using-git-worktrees/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "web-scraping": {
+      "commit": "a3571988d7be4e9d70e677006e313e72fe4e8328",
+      "computedHash": "3ad0a9d93ea855cd05237144529fb7cb3317bd75030608771c07c10b34f32548",
+      "skillPath": "dev-toolkit/skills/web-scraping/SKILL.md",
+      "source": "jamditis/claude-skills-journalism",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

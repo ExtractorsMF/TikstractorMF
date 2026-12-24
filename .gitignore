@@ -39,3 +39,7 @@ Thumbs.db
 
 # Local reference tree (gallery-dl) - not shipped
 example/
+
+# Keep local agent data out of Git, but version installed skills and their lockfile.
+.agents/*
+!.agents/skills/
