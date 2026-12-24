@@ -44,12 +44,15 @@ leaves no bookkeeping behind. Ledgers written by 1.1.0 and earlier, under
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +63,60 @@ LEDGER_FILENAME = "dedup.jsonl"
 # The directory used up to 1.1.0. It is renamed, not deleted: an existing
 # library must not re-download itself because the bookkeeping moved.
 LEGACY_LEDGER_DIRNAME = ".tikstractormf"
+
+
+@contextmanager
+def _ledger_file_lock(path: Path) -> Iterator[None]:
+    """Serialize ledger mutations across processes and threads.
+
+    A sidecar lock file is used because the ledger may not exist yet and legacy
+    migration replaces it. ``O_NOFOLLOW`` avoids following a planted symlink.
+    """
+    lock_path = path.with_name(f"{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _append_jsonl_lines(path: Path, lines: list[str]) -> None:
+    """Append complete JSONL lines, separating from a missing trailing newline."""
+    payload = "\n".join(lines) + "\n"
+    if path.is_file() and path.stat().st_size > 0:
+        with path.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                payload = "\n" + payload
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(payload)
+
+
+def _merge_template_ledger_unlocked(source_path: Path, target_path: Path) -> None:
+    """Merge source lines into target; caller holds the target file lock."""
+    if source_path == target_path or source_path.is_symlink() or not source_path.is_file():
+        return
+    if target_path.is_symlink():
+        return
+    existing = (
+        set(target_path.read_text(encoding="utf-8").splitlines())
+        if target_path.is_file() else set()
+    )
+    extra = [
+        line for line in source_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and line not in existing
+    ]
+    if not extra:
+        return
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    _append_jsonl_lines(target_path, extra)
+    os.chmod(target_path, 0o600)
 
 
 def ledger_path_for(dest: str | Path) -> Path:
@@ -90,27 +147,20 @@ def migrate_legacy_ledger(dest: str | Path) -> bool:
     target = ledger_path_for(root)
     if target.is_symlink():
         return False
-    if target.exists():
-        # Both present: keep the new one and merge the old lines into it, so
-        # neither set of downloads is forgotten.
-        try:
-            existing = set(target.read_text(encoding="utf-8").splitlines())
-            extra = [
-                line
-                for line in legacy.read_text(encoding="utf-8").splitlines()
-                if line.strip() and line.strip() not in existing
-            ]
-            if extra:
-                with target.open("a", encoding="utf-8") as fh:
-                    fh.write("\n".join(extra) + "\n")
-        except OSError:
-            return False
-    else:
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            legacy.replace(target)
-        except OSError:
-            return False
+    try:
+        with _ledger_file_lock(target):
+            # Another process may have completed the migration while we waited.
+            if not legacy.is_file() or legacy.is_symlink() or target.is_symlink():
+                return False
+            if target.exists():
+                # Both present: merge the old lines into the new ledger without
+                # racing a concurrent record writer.
+                _merge_template_ledger_unlocked(legacy, target)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                legacy.replace(target)
+    except OSError:
+        return False
     try:
         legacy.parent.rmdir()
     except OSError:
@@ -126,24 +176,13 @@ def merge_template_ledger(source: str | Path, target: str | Path) -> None:
     the old file intact; copying its lines makes an upgrade non-destructive.
     """
     source_path, target_path = Path(source), Path(target)
-    if source_path == target_path or source_path.is_symlink() or not source_path.is_file():
+    if source_path == target_path:
         return
-    if target_path.is_symlink():
+    if source_path.is_symlink() or not source_path.is_file() or target_path.is_symlink():
         return
     try:
-        existing = (
-            set(target_path.read_text(encoding="utf-8").splitlines())
-            if target_path.is_file() else set()
-        )
-        extra = [
-            line for line in source_path.read_text(encoding="utf-8").splitlines()
-            if line.strip() and line not in existing
-        ]
-        if extra:
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            with target_path.open("a", encoding="utf-8") as fh:
-                fh.write("\n".join(extra) + "\n")
-            os.chmod(target_path, 0o600)
+        with _ledger_file_lock(target_path):
+            _merge_template_ledger_unlocked(source_path, target_path)
     except OSError:
         # The archive is optional; the normal filename check remains available.
         pass
@@ -215,7 +254,14 @@ class DownloadLedger:
         if self.path is None:
             return
         with self._lock:
-            merge_template_ledger(source, self.path)
+            try:
+                with _ledger_file_lock(self.path):
+                    _merge_template_ledger_unlocked(Path(source), self.path)
+                    self.load()
+                return
+            except OSError:
+                # The archive is optional; fall back to loading what is there.
+                pass
             self.load()
 
     # ── writing ─────────────────────────────────────────────────────────────
@@ -233,21 +279,26 @@ class DownloadLedger:
                     stored_path = new_path.relative_to(self.root.resolve())
                 except ValueError:
                     pass  # an explicitly absolute directory template may be outside --dest
-            if key in self._keys and self.path_for(post_id, index, version) == new_path:
-                return
-            entry = {
-                "post_id": post_id,
-                "index": index,
-                "version": version,
-                "path": str(stored_path),
-                "t": int(time.time()),
-            }
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                with self.path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                os.chmod(self.path, 0o600)
-                self._keys[key] = stored_path
+                with _ledger_file_lock(self.path):
+                    # Refresh under the cross-process lock so another process's
+                    # merge/record is not duplicated or missing from _keys.
+                    self.load()
+                    if key in self._keys and self.path_for(post_id, index, version) == new_path:
+                        return
+                    entry = {
+                        "post_id": post_id,
+                        "index": index,
+                        "version": version,
+                        "path": str(stored_path),
+                        "t": int(time.time()),
+                    }
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    _append_jsonl_lines(
+                        self.path, [json.dumps(entry, ensure_ascii=False)]
+                    )
+                    os.chmod(self.path, 0o600)
+                    self._keys[key] = stored_path
             except OSError:
                 # An unwritable ledger must never abort a download: worst case
                 # the filename check keeps deduping as it always did.
