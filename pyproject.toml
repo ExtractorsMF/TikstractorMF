@@ -1,6 +1,6 @@
 [project]
 name = "tikstractormf"
-version = "1.7.1"
+version = "1.7.2"
 description = "TikTok scraper and downloader — Python library and CLI for profiles, videos, photos, stories and music (gallery-dl compatible)"
 readme = "README.md"
 requires-python = ">=3.10"
