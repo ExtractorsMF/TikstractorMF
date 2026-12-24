@@ -319,6 +319,19 @@ def test_scrapmf_diagnostics_are_opt_in(tmp_path, plugin):
     assert plugin[1].diagnostics_dir == diag_dir
 
 
+def test_scrapmf_default_rate_limit_and_impersonate_options(tmp_path, plugin):
+    result = _invoke(
+        tmp_path, "--include", "posts", "--stop-on-restriction",
+        "https://www.tiktok.com/@person",
+    )
+    assert result.exit_code == 0, result.output
+    options = plugin[0].options
+    assert options["cooldown_ms"] == 8000
+    assert options["cooldown_after_100_ms"] == 180000
+    assert options["rps"] == 2.0
+    assert options["impersonate"] == "chrome"
+
+
 def test_scrapmf_injected_archive_key_without_path(tmp_path):
     # ScrapMF's threads_archive::inject writes precisely this minimal shape.
     ledger_path = ledger_path_for(tmp_path)

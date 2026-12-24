@@ -29,6 +29,14 @@ from tikstractormf.downloader import (
     download_profile_pic,
 )
 from tikstractormf.models import Media, Post, Profile
+from tikstractormf.rate_limit import (
+    DEFAULT_BATCH_COOLDOWN_MS,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_COOLDOWN_MS,
+    DEFAULT_RPS,
+    BatchCooldownLimiter,
+    RateLimitConfig,
+)
 
 
 def _coerce_cookies(cookies: str | Path | dict[str, str] | httpx.Cookies | Any) -> Any:
@@ -60,9 +68,9 @@ class Tiktokscraper:
         impersonate: str | None = "chrome",
         timeout: float = 15.0,
         rate_limit: bool = True,
-        cooldown_ms: int = 8000,
-        cooldown_after_100_ms: int = 180000,
-        rps: float = 2.0,
+        cooldown_ms: int = DEFAULT_COOLDOWN_MS,
+        cooldown_after_100_ms: int = DEFAULT_BATCH_COOLDOWN_MS,
+        rps: float = DEFAULT_RPS,
         archive: bool = False,
         archive_root: str | Path | None = None,
         diagnostics_dir: str | Path | None = None,
@@ -103,12 +111,11 @@ class Tiktokscraper:
         self._download_client: Any = None
         self._claims = DownloadClaims()
         self._state_lock = threading.RLock()
-        from tikstractormf.rate_limit import BatchCooldownLimiter, RateLimitConfig
 
         self.rate_limit = rate_limit
         self.download_limiter = BatchCooldownLimiter(
             cooldown_ms=cooldown_ms if rate_limit else 0,
-            batch_size=50,
+            batch_size=DEFAULT_BATCH_SIZE,
             batch_cooldown_ms=cooldown_after_100_ms if rate_limit else 0,
             enabled=rate_limit,
         )

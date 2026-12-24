@@ -43,11 +43,20 @@ from tikstractormf._internal.downloads.targets import is_valid_media_url as is_v
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
 from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, sanitize_filename, sanitize_media_filename
-from tikstractormf.rate_limit import BatchCooldownLimiter
+from tikstractormf.rate_limit import (
+    DEFAULT_BATCH_COOLDOWN_MS,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_COOLDOWN_MS,
+    BatchCooldownLimiter,
+)
 
 # Global limiter por defecto (port background.js:16-17). Se puede inyectar otro por llamada.
 _default_limiter = BatchCooldownLimiter(
-    cooldown_ms=8000, batch_size=50, batch_cooldown_ms=180000, jitter=0.2, enabled=True
+    cooldown_ms=DEFAULT_COOLDOWN_MS,
+    batch_size=DEFAULT_BATCH_SIZE,
+    batch_cooldown_ms=DEFAULT_BATCH_COOLDOWN_MS,
+    jitter=0.2,
+    enabled=True,
 )
 
 # Adaptive pacing: counter of consecutive 403s so a WAF block triggers a long

@@ -12,9 +12,25 @@ import threading
 import time
 from dataclasses import dataclass
 
+# Runtime defaults used by the CLI and Tiktokscraper facade. Kept separate from
+# RateLimitConfig/BatchCooldownLimiter constructor defaults for compatibility:
+# those classes stay usable on their own with their historical defaults.
+DEFAULT_COOLDOWN_MS = 8000
+DEFAULT_BATCH_COOLDOWN_MS = 180000
+DEFAULT_BATCH_SIZE = 50
+DEFAULT_RPS = 2.0
+
 
 @dataclass
 class RateLimitConfig:
+    """Standalone API rate-limit defaults (not the facade/CLI defaults).
+
+    The CLI and ``Tiktokscraper`` use ``DEFAULT_COOLDOWN_MS`` (8000),
+    ``DEFAULT_BATCH_COOLDOWN_MS`` (180000), ``DEFAULT_BATCH_SIZE`` (50) and
+    ``DEFAULT_RPS`` (2.0). These dataclass defaults remain unchanged so direct
+    ``RateLimitConfig()`` callers keep their historical behavior.
+    """
+
     cooldown_ms: int = 2000  # between downloads (background.js:16)
     cooldown_after_100_ms: int = 120000  # every 100 (background.js:17)
     jitter: float = 0.2  # 20% random to avoid thundering herd
