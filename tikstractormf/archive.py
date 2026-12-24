@@ -49,6 +49,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -276,7 +277,9 @@ def _entry_key(entry: Any) -> tuple[str, int, str] | None:
 # the post id recovers them instead of downloading everything again.
 
 
-_DIR_LISTING_CACHE: dict[str, tuple[float, list[Path]]] = {}
+_DIR_LISTING_CACHE_MAX = 64
+_DIR_LISTING_CACHE_LOCK = threading.Lock()
+_DIR_LISTING_CACHE: OrderedDict[str, tuple[float, tuple[Path, ...]]] = OrderedDict()
 
 
 def _cached_dir_listing(directory: Path) -> list[Path]:
@@ -285,15 +288,21 @@ def _cached_dir_listing(directory: Path) -> list[Path]:
         mtime = directory.stat().st_mtime
     except OSError:
         return []
-    cached = _DIR_LISTING_CACHE.get(key)
-    if cached is not None and cached[0] == mtime:
-        return cached[1]
+    with _DIR_LISTING_CACHE_LOCK:
+        cached = _DIR_LISTING_CACHE.get(key)
+        if cached is not None and cached[0] == mtime:
+            _DIR_LISTING_CACHE.move_to_end(key)
+            return list(cached[1])
     try:
-        entries = [p for p in directory.iterdir() if p.is_file()]
+        entries = tuple(p for p in directory.iterdir() if p.is_file())
     except OSError:
         return []
-    _DIR_LISTING_CACHE[key] = (mtime, entries)
-    return entries
+    with _DIR_LISTING_CACHE_LOCK:
+        _DIR_LISTING_CACHE[key] = (mtime, entries)
+        _DIR_LISTING_CACHE.move_to_end(key)
+        while len(_DIR_LISTING_CACHE) > _DIR_LISTING_CACHE_MAX:
+            _DIR_LISTING_CACHE.popitem(last=False)
+    return list(entries)
 
 
 def find_existing_for_post(dest: str | Path, post_id: str, index: int = 1) -> Path | None:
