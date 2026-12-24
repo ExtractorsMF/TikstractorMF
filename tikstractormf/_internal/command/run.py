@@ -84,8 +84,6 @@ def _execute_scrape(
     )
     adopt_existing = not no_adopt_existing
     final_dest = dest
-    if diagnostics_dir is None:
-        scraper.diagnostics_dir = final_dest / ".diagnostics"
     if directory_template:
         from tikstractormf.template import render_directory
 

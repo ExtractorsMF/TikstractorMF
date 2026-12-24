@@ -301,6 +301,24 @@ def test_scrapmf_restriction_exits_and_preserves_retry_after(tmp_path, plugin, m
     assert plugin[0].calls[-1] == ("close",)
 
 
+def test_scrapmf_diagnostics_are_opt_in(tmp_path, plugin):
+    default = _invoke(
+        tmp_path, "--include", "posts", "--stop-on-restriction",
+        "https://www.tiktok.com/@person",
+    )
+    assert default.exit_code == 0, default.output
+    assert plugin[0].diagnostics_dir is None
+    assert not (tmp_path / "dl" / ".diagnostics").exists()
+
+    diag_dir = tmp_path / "chosen-diagnostics"
+    explicit = _invoke(
+        tmp_path, "--include", "posts", "--diagnostics-dir", str(diag_dir),
+        "--stop-on-restriction", "https://www.tiktok.com/@person",
+    )
+    assert explicit.exit_code == 0, explicit.output
+    assert plugin[1].diagnostics_dir == diag_dir
+
+
 def test_scrapmf_injected_archive_key_without_path(tmp_path):
     # ScrapMF's threads_archive::inject writes precisely this minimal shape.
     ledger_path = ledger_path_for(tmp_path)

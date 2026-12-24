@@ -42,6 +42,21 @@ def test_download_fails_after_403_retries(tmp_path):
     assert route.call_count == 3
 
 
+def test_download_403_without_diagnostics_dir_writes_nothing(tmp_path):
+    media = _media()
+    dest = tmp_path / "out"
+    with respx.mock:
+        respx.get(media.url).mock(return_value=httpx.Response(403, text="forbidden"))
+        try:
+            download_media(media, dest, overwrite=True)
+        except httpx.HTTPStatusError:
+            pass
+        else:
+            raise AssertionError("expected HTTPStatusError")
+    assert not (dest / ".diagnostics").exists()
+    assert list(dest.rglob("*.json")) == []
+
+
 def test_download_saves_403_diagnostic(tmp_path):
     media = _media()
     diag_dir = tmp_path / "diag"
