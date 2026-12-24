@@ -1,21 +1,50 @@
 [project]
 name = "tikstractormf"
 version = "1.7.1"
-description = "Python library for TikTok - media download by post_id with Netscape cookies auth (gallery-dl compatible)"
+description = "TikTok scraper and downloader — Python library and CLI for profiles, videos, photos, stories and music (gallery-dl compatible)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-only" }
 authors = [{ name = "ExtractorsMF" }]
-keywords = ["tiktok", "scraper", "downloader", "gallery-dl", "yt-dlp"]
+keywords = [
+  "tiktok",
+  "tik-tok",
+  "tiktok-scraper",
+  "tiktok-downloader",
+  "tiktok-api",
+  "tiktok-video-downloader",
+  "tiktok-photo-downloader",
+  "tiktok-profile-scraper",
+  "tiktok-stories",
+  "tiktok-music",
+  "scraper",
+  "downloader",
+  "social-media-scraper",
+  "social-media-downloader",
+  "media-downloader",
+  "cli",
+  "python",
+  "gallery-dl",
+  "yt-dlp",
+  "cookies",
+  "scrapmf",
+]
 classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.14",
-  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
-  "Intended Audience :: Developers",
   "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
   "httpx[http2]>=0.27",
@@ -47,6 +76,7 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/ExtractorsMF/TikstractorMF"
 Repository = "https://github.com/ExtractorsMF/TikstractorMF"
+Issues = "https://github.com/ExtractorsMF/TikstractorMF/issues"
 
 [project.scripts]
 tikstractormf = "tikstractormf.cli:app"
@@ -69,7 +99,6 @@ ignore = []
 [tool.ruff.lint.per-file-ignores]
 # B008 is the idiomatic Typer pattern (function-call in defaults)
 "tikstractormf/cli.py" = ["B008"]
-"scripts/sniff.py" = ["B008"]
 
 [tool.mypy]
 python_version = "3.10"

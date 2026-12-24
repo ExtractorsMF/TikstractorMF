@@ -21,6 +21,7 @@ ENTRYPOINT ["tikstractormf"]
 # ---- full (slim + antibot + browser) ----
 FROM slim AS full
 USER root
+COPY scripts ./scripts
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
         libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
@@ -28,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN uv sync --frozen --no-dev --extra browser --extra antibot
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN uv run playwright install chromium && chmod -R 755 /ms-playwright
+RUN uv run --frozen playwright install chromium && chmod -R 755 /ms-playwright
 ENV TIKTOK_USE_SANDBOX=1
 ENV PATH="/app/.venv/bin:$PATH"
 USER 1000

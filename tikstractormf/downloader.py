@@ -12,6 +12,7 @@ User rules:
 from __future__ import annotations
 
 import errno
+import inspect
 import os
 import random
 import threading
@@ -20,7 +21,7 @@ import weakref
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -42,12 +43,21 @@ from tikstractormf._internal.downloads.targets import _split_subfolder as _split
 from tikstractormf._internal.downloads.targets import is_valid_media_url as is_valid_media_url
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
 from tikstractormf.auth import cookie_header_for_url
-from tikstractormf.models import Media, sanitize_filename
-from tikstractormf.rate_limit import BatchCooldownLimiter
+from tikstractormf.models import Media, sanitize_filename, sanitize_media_filename
+from tikstractormf.rate_limit import (
+    DEFAULT_BATCH_COOLDOWN_MS,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_COOLDOWN_MS,
+    BatchCooldownLimiter,
+)
 
 # Global limiter por defecto (port background.js:16-17). Se puede inyectar otro por llamada.
 _default_limiter = BatchCooldownLimiter(
-    cooldown_ms=8000, batch_size=50, batch_cooldown_ms=180000, jitter=0.2, enabled=True
+    cooldown_ms=DEFAULT_COOLDOWN_MS,
+    batch_size=DEFAULT_BATCH_SIZE,
+    batch_cooldown_ms=DEFAULT_BATCH_COOLDOWN_MS,
+    jitter=0.2,
+    enabled=True,
 )
 
 # Adaptive pacing: counter of consecutive 403s so a WAF block triggers a long
@@ -144,6 +154,37 @@ def _build_download_client(
     return httpx.Client(
         cookies=None, follow_redirects=True, timeout=_CDN_TIMEOUT, http2=True, headers=merged
     )
+
+
+def _stream_supports_follow_redirects(stream: Any) -> bool:
+    """Whether an injected stream callable accepts ``follow_redirects``."""
+    try:
+        parameters = inspect.signature(stream).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    for parameter in parameters:
+        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+        if (
+            parameter.name == "follow_redirects"
+            and parameter.kind
+            in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        ):
+            return True
+    return False
+
+
+def _open_stream(
+    client: StreamClient,
+    url: str,
+    headers: dict[str, str],
+    *,
+    follow_redirects: bool | None = None,
+) -> Any:
+    stream = cast(Any, client.stream)
+    if follow_redirects is not None and _stream_supports_follow_redirects(stream):
+        return stream("GET", url, headers=headers, follow_redirects=follow_redirects)
+    return stream("GET", url, headers=headers)
 
 
 class DownloadStatus(str, Enum):
@@ -248,7 +289,7 @@ def download_media(
         )
     else:
         filename = media.filename()
-    filename = sanitize_filename(filename)
+    filename = sanitize_media_filename(filename)
     out = dest / filename
 
     key = (media.post_id, media.index, _version)
@@ -340,7 +381,12 @@ def download_media(
                 if cookie_str:
                     req_headers["Cookie"] = cookie_str
                 try:
-                    with client.stream("GET", download_url, headers=req_headers) as r:
+                    with _open_stream(
+                        client,
+                        download_url,
+                        req_headers,
+                        follow_redirects=False if stop_on_restriction else None,
+                    ) as r:
                         if stop_on_restriction:
                             from tikstractormf.safety import check_response
 

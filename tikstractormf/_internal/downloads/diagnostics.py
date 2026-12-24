@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from tikstractormf.models import Media
+from tikstractormf.models import Media, sanitize_filename
 
 
 def _status_code(exc: BaseException) -> int | None:
@@ -89,8 +91,22 @@ def _save_403_diagnostic(
             "exception": repr(exc) if exc is not None else None,
         }
         path.mkdir(parents=True, exist_ok=True)
-        filename = f"403_{media.id}_{int(time.time() * 1000)}.json"
+        safe_id = sanitize_filename(str(media.id), max_length=64) or "media"
+        filename = f"403_{safe_id}_{uuid.uuid4().hex}.json"
+        target = path / filename
+        if target.parent != path:
+            return
         text_out = json.dumps(payload, ensure_ascii=False, indent=2)
-        (path / filename).write_text(text_out, encoding="utf-8")
+        # O_EXCL + mode 0600 keeps diagnostics private from creation and avoids
+        # overwriting an existing file if a UUID ever repeated.
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                fd = -1
+                handle.write(text_out)
+        finally:
+            if fd >= 0:
+                os.close(fd)
     except Exception:
         pass

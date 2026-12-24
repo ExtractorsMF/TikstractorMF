@@ -1,4 +1,4 @@
-"""TikTok client — Playwright-based scraping of public profiles."""
+"""TikTok client — HTTP-based scraping of public profiles and posts."""
 
 from __future__ import annotations
 

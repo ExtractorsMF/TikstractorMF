@@ -46,6 +46,16 @@ def test_api_rejects_login_before_redirect():
     assert seen == ["/@user"]
 
 
+def test_503_without_retry_after_stays_generic_error():
+    # Decision D2-a: only a 503 carrying Retry-After is a site restriction.
+    check_response(httpx.Response(503))
+
+
+def test_503_with_retry_after_is_site_restriction():
+    with pytest.raises(SiteRestriction, match="HTTP Error 503"):
+        check_response(httpx.Response(503, headers={"Retry-After": "60"}), media=True)
+
+
 def test_safe_mode_disables_5xx_retries():
     calls = []
 
@@ -145,3 +155,105 @@ def test_guarded_curl_stream(tmp_path, code):
             download_media(media, tmp_path, client=client, rate_limit=False,
                            stop_on_restriction=True)
     client.stream.assert_called_once()
+
+
+def _cdn_media() -> Media:
+    return Media(
+        id="123", post_id="123", index=1, type="video",
+        url="https://v16-webapp-prime.us.tiktok.com/video/tos/x/v.mp4?a=1",
+        ext="mp4",
+    )
+
+
+def test_safe_mode_does_not_follow_cdn_redirect(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(
+                302,
+                headers={
+                    "Location": "https://v16-webapp-prime.us.tiktok.com/video/tos/x/other.mp4",
+                },
+            )
+        return httpx.Response(200, content=b"video")
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        download_media(
+            _cdn_media(), tmp_path, client=client, rate_limit=False,
+            stop_on_restriction=True,
+        )
+    assert len(calls) == 1
+    assert not list(tmp_path.glob("*.mp4"))
+
+
+def test_safe_mode_login_redirect_raises_site_restriction(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(
+            302, headers={"Location": "https://www.tiktok.com/login?redirect_url=next"}
+        )
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+    with pytest.raises(SiteRestriction, match="challenge_required"):
+        download_media(
+            _cdn_media(), tmp_path, client=client, rate_limit=False,
+            stop_on_restriction=True,
+        )
+    assert len(calls) == 1
+
+
+def test_normal_mode_follows_cdn_redirect(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(
+                302,
+                headers={
+                    "Location": "https://v16-webapp-prime.us.tiktok.com/video/tos/x/v2.mp4",
+                },
+            )
+        return httpx.Response(200, content=b"video")
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+    outcome = download_media(
+        _cdn_media(), tmp_path, client=client, rate_limit=False
+    )
+    assert outcome.path.read_bytes() == b"video"
+    assert len(calls) == 2
+
+
+def test_safe_mode_supports_stream_clients_without_redirect_option(tmp_path):
+    from contextlib import contextmanager
+
+    calls = []
+
+    class _HeadersOnlyClient:
+        @contextmanager
+        def stream(self, method, url, *, headers=None):
+            calls.append((method, url, dict(headers or {})))
+            yield httpx.Response(
+                200, content=b"video", request=httpx.Request(method, url)
+            )
+
+        def close(self):
+            pass
+
+    outcome = download_media(
+        _cdn_media(), tmp_path, client=_HeadersOnlyClient(), rate_limit=False,
+        stop_on_restriction=True,
+    )
+    assert outcome.path.read_bytes() == b"video"
+    assert len(calls) == 1

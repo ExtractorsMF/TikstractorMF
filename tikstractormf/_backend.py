@@ -1,20 +1,21 @@
-"""Shared helpers for talking to Meta's servers through two HTTP backends.
+"""Shared helpers for talking to TikTok through two HTTP backends.
 
 Two independent backends are supported:
 
-* **httpx** — the default. No browser TLS impersonation.
-* **curl_cffi** — opted into with ``--impersonate chrome``. Meta's WAF inspects
-  the JA3/JA4 TLS fingerprint and the HTTP/2 SETTINGS frame, which httpx cannot
-  fake; curl_cffi impersonates a real Chrome byte-for-byte, the same mechanism
-  ``yt-dlp --impersonate`` uses.
+* **curl_cffi** — used whenever ``impersonate`` is set (the CLI defaults to
+  ``chrome``). TikTok's WAF inspects the JA3/JA4 TLS fingerprint and the HTTP/2
+  SETTINGS frame, which httpx cannot fake; curl_cffi impersonates a real Chrome
+  byte-for-byte, the same mechanism ``yt-dlp --impersonate`` uses.
+* **httpx** — used when ``impersonate`` is disabled (``None``). No browser TLS
+  impersonation.
 
 Everything else (rate limiting, retries, streaming, the GraphQL client and the
 media downloader) is written against the tiny surface both libraries share, so
-the httpx path stays byte-identical and curl_cffi is just an opt-in branch.
+the HTTP behavior stays consistent across backends.
 
-Also holds the cookie converter used by the three Playwright call sites, which
-used to duplicate it three times (and all three dropped the leading dot, which
-made every auth cookie host-only).
+Also holds the cookie converter used by the Playwright call sites
+(``scripts/research_tiktok.py``), which used to duplicate it and drop the
+leading dot (which made every auth cookie host-only).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ def is_retryable_status(status: int) -> bool:
     """True for statuses worth retrying: 429 (rate limited) and any 5xx.
 
     Every other 4xx is permanent and must surface immediately. A 403 from
-    Meta's WAF will not fix itself, so retrying it only burns the full
+    TikTok's WAF will not fix itself, so retrying it only burns the full
     exponential backoff (~60s) before reporting the very same error.
     """
     return status == 429 or status >= 500
@@ -104,9 +105,10 @@ class StreamClient(Protocol):
 
     Both ``httpx.Client`` and :class:`CurlClient` satisfy it structurally,
     which is what lets ``download_media`` accept either backend. The signature
-    lists only the argument the downloader actually passes, because a protocol
+    lists only the argument the downloader always passes, because a protocol
     declaring ``**kwargs`` would require the implementation to accept arbitrary
-    keywords — which ``httpx.Client.stream`` does not.
+    keywords — which ``httpx.Client.stream`` does not. Safe mode opts into
+    ``follow_redirects=False`` only when a client's ``stream`` exposes it.
     """
 
     def stream(
@@ -120,14 +122,17 @@ class _CurlStreamResponse:
     """Presents a curl_cffi streamed response through the httpx surface.
 
     Only one method actually differs: curl_cffi names it ``iter_content``
-    while httpx calls it ``iter_bytes``. Everything else (``status_code``,
-    ``raise_for_status``) already matches.
+    while httpx calls it ``iter_bytes``. ``read`` and ``text`` are provided
+    explicitly because the downloader and safe-mode checks use them to inspect
+    error/challenge bodies before raising; curl streams do not populate
+    ``content`` until consumed.
     """
 
-    __slots__ = ("_resp",)
+    __slots__ = ("_resp", "_body")
 
     def __init__(self, resp: Any) -> None:
         self._resp = resp
+        self._body: bytes | None = None
 
     @property
     def status_code(self) -> int:
@@ -139,6 +144,32 @@ class _CurlStreamResponse:
 
     def raise_for_status(self) -> None:
         self._resp.raise_for_status()
+
+    def read(self) -> bytes:
+        """Drain and cache the response body, matching httpx.Response.read()."""
+        if self._body is not None:
+            return self._body
+        content = getattr(self._resp, "content", None)
+        if isinstance(content, (bytes, bytearray)) and content:
+            self._body = bytes(content)
+            return self._body
+        self._body = b"".join(self.iter_bytes())
+        return self._body
+
+    @property
+    def content(self) -> bytes:
+        content = getattr(self._resp, "content", None)
+        if isinstance(content, (bytes, bytearray)) and content:
+            return bytes(content)
+        return self.read()
+
+    @property
+    def text(self) -> str:
+        raw_text = getattr(self._resp, "text", None)
+        if isinstance(raw_text, str) and raw_text:
+            return raw_text
+        encoding = getattr(self._resp, "encoding", None) or "utf-8"
+        return self.content.decode(encoding, errors="replace")
 
     def iter_bytes(self, chunk_size: int | None = None) -> Any:
         # chunk_size is intentionally dropped: curl pulls what it wants off the
@@ -189,7 +220,8 @@ class CurlClient:
         except ImportError as exc:  # pragma: no cover - depends on env
             raise ImportError(
                 "--impersonate requires curl_cffi. "
-                "Install it with: pip install 'tikstractormf[antibot]'"
+                "Install it with: pip install tikstractormf "
+                "(curl_cffi is a core dependency)"
             ) from exc
 
         self.impersonate = impersonate
@@ -218,9 +250,18 @@ class CurlClient:
         kwargs.setdefault("allow_redirects", True)
         return self._session.request(cast("HttpMethod", method), url, **kwargs)
 
-    def stream(self, method: str, url: str, **kwargs: Any) -> Any:
+    def stream(
+        self,
+        method: str,
+        url: str,
+        *,
+        follow_redirects: bool | None = None,
+        **kwargs: Any,
+    ) -> Any:
         from contextlib import contextmanager
 
+        if follow_redirects is not None:
+            kwargs["allow_redirects"] = follow_redirects
         verb = cast("HttpMethod", method)
 
         @contextmanager
@@ -261,8 +302,8 @@ def to_playwright_cookies(jar: Any) -> list[dict[str, Any]]:
     browser left logged out. Verified: with ``.tiktok.com`` the cookie arrives,
     with ``tiktok.com`` no ``Cookie`` header is sent at all.
 
-    Shared by ``TiktokAPI`` (profile pic + post scraping) and ``scripts/sniff.py``
-    so the three former copies of this conversion cannot drift apart again.
+    Shared by ``TiktokAPI`` and ``scripts/research_tiktok.py`` so the former
+    copies of this conversion cannot drift apart again.
     """
     out: list[dict[str, Any]] = []
     for cookie in jar or ():

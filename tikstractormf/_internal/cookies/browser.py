@@ -6,12 +6,25 @@ import http.cookiejar
 from pathlib import Path
 from typing import Any
 
-from tikstractormf._internal.cookies.firefox import (
-    _load_firefox_direct as _load_firefox_direct,
-)
+from tikstractormf._internal.cookies.firefox import _load_firefox_direct as _load_firefox_direct
+
+# Canonical Brave profile directories under ~/.config/BraveSoftware.
+# Aliases are shared by the Flatpak layout and browser_cookie3 loaders so the
+# two paths cannot drift; the legacy "Brave-Beta" name is a fallback only.
+_BRAVE_PROFILE_DIRS: dict[str, tuple[str, ...]] = {
+    "brave": ("Brave-Browser",),
+    "brave-browser": ("Brave-Browser",),
+    "brave-origin": ("Brave-Origin",),
+    "brave-origin-beta": ("Brave-Origin-Beta",),
+    "brave-origin-nightly": ("Brave-Origin-Nightly",),
+    "brave-beta": ("Brave-Browser-Beta", "Brave-Beta"),
+    "brave-nightly": ("Brave-Browser-Nightly",),
+}
 
 
-def _load_brave_profile(profile_dir: str, domain: str, browser_cookie3: Any) -> Any:
+def _load_brave_profile(
+    profile_dir: str | tuple[str, ...], domain: str, browser_cookie3: Any
+) -> Any:
     """Read cookies from a specific Brave profile (Origin, Beta, Nightly).
 
     ``browser_cookie3.brave()`` only resolves the default ``Brave-Browser``
@@ -19,23 +32,36 @@ def _load_brave_profile(profile_dir: str, domain: str, browser_cookie3: Any) -> 
     ``Brave`` class takes explicit paths, which is what this uses; the
     ``Local State`` file next to it holds the encryption key.
     """
-    import browser_cookie3 as _bc3  # noqa: F401  (resolved by caller)
-
-    root = Path.home() / ".config" / "BraveSoftware" / profile_dir
-    cookie_file = root / "Default" / "Cookies"
-    key_file = root / "Local State"
-    if not cookie_file.exists():
+    directories = (profile_dir,) if isinstance(profile_dir, str) else profile_dir
+    base = Path.home() / ".config" / "BraveSoftware"
+    cookie_file: Path | None = None
+    profile_root: Path | None = None
+    for name in directories:
+        root = base / name
+        for candidate in (root / "Default" / "Cookies", root / "Cookies"):
+            if candidate.is_file():
+                cookie_file = candidate
+                profile_root = root
+                break
+        if cookie_file is not None:
+            break
+    if cookie_file is None or profile_root is None:
+        expected = base / directories[0] / "Default" / "Cookies"
         raise FileNotFoundError(
-            f"no Brave profile at {cookie_file}. "
-            f"Is '{profile_dir}' installed, or is this a non-Linux layout?"
+            f"no Brave profile at {expected}. "
+            f"Is '{directories[0]}' installed, or is this a non-Linux layout?"
         )
     return browser_cookie3.Brave(
-        str(cookie_file), domain_name=domain, key_file=str(key_file)
+        str(cookie_file),
+        domain_name=domain,
+        key_file=str(profile_root / "Local State"),
     ).load()
 
 
-def _brave_variant(profile_dir: str, browser_cookie3: Any) -> Any:
-    """Build a loader bound to one Brave profile directory."""
+def _brave_variant(
+    profile_dir: str | tuple[str, ...], browser_cookie3: Any
+) -> Any:
+    """Build a loader bound to one or more Brave profile directories."""
     return lambda domain: _load_brave_profile(profile_dir, domain, browser_cookie3)
 
 
@@ -64,15 +90,13 @@ def _flatpak_profile_dir(browser: str) -> Path | None:
         return None
     home = Path.home()
     base = home / ".var" / "app" / app_id / "config"
-    # Brave keeps per-channel directories.
+    # Brave keeps per-channel directories; share the canonical map with the
+    # non-Flatpak loaders.
     rel_map = {
-        "brave": "BraveSoftware/Brave-Browser",
-        "brave-browser": "BraveSoftware/Brave-Browser",
-        "brave-origin": "BraveSoftware/Brave-Origin",
-        "brave-origin-beta": "BraveSoftware/Brave-Origin-Beta",
-        "brave-origin-nightly": "BraveSoftware/Brave-Origin-Nightly",
-        "brave-beta": "BraveSoftware/Brave-Browser-Beta",
-        "brave-nightly": "BraveSoftware/Brave-Browser-Nightly",
+        **{
+            alias: f"BraveSoftware/{dirs[0]}"
+            for alias, dirs in _BRAVE_PROFILE_DIRS.items()
+        },
         "chrome": "google-chrome",
         "chromium": "chromium",
         "edge": "microsoft-edge",
@@ -290,23 +314,16 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
     """Load cookies directly from the browser (brave/chrome/firefox)
     like gallery-dl --cookies-from-browser.
 
-    Requires: pip install browser-cookie3
-    On Linux copies the DB to /tmp to avoid database locked while the browser is open.
-    Note: browser-cookie3 may leave a temporary copy of the cookie DB in /tmp;
-    ensure /tmp is cleared on reboot or use a private temp dir.
+    Direct Firefox reads copy the cookie DB to a private 0600 temporary file
+    created with ``tempfile.mkstemp`` and remove it after reading; Flatpak
+    Chromium reads open the DB read-only. Third-party ``browser_cookie3``
+    loaders may still use their own temporary files.
     """
-    try:
-        import browser_cookie3  # type: ignore
-    except ImportError as e:
-        raise ImportError(
-            "browser-cookie3 not installed. "
-            "pip install 'tikstractormf[browser]' or 'browser-cookie3'"
-        ) from e
-
     b = browser.lower()
 
     # Firefox: read directly from cookies.sqlite (unencrypted) instead of
     # browser_cookie3, which sometimes fails to find the profile directory.
+    # This path must not require browser_cookie3 to be installed.
     if b in ("firefox", "firefox-esr", "firefox-nightly"):
         firefox_jar = _load_firefox_direct(domain)
         if firefox_jar is not None and len(firefox_jar) > 0:
@@ -315,7 +332,7 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
 
     # Flatpak browsers: browser_cookie3 cannot read them because their runtime
     # Python is not visible to the host (libpython3.14.so.1.0 missing). Read
-    # the cookie DB directly instead.
+    # the cookie DB directly instead; this also avoids requiring the package.
     if _is_flatpak_browser(b):
         flatpak_jar = _load_flatpak_chromium(b, domain)
         if flatpak_jar is not None:
@@ -325,6 +342,15 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
             "Export cookies.txt manually (ElDevoraCucas) or use scrapmf's "
             "cookie capture (Configuration -> Cookie profiles)."
         )
+
+    try:
+        import browser_cookie3  # type: ignore
+    except ImportError as e:
+        raise ImportError(
+            "browser-cookie3 not installed. "
+            "Install with: pip install tikstractormf "
+            "(browser-cookie3 is a core dependency) or pip install browser-cookie3"
+        ) from e
 
     # Brave ships several independent profiles under the same config root, and
     # browser_cookie3 only has a shortcut for the default one:
@@ -337,12 +363,20 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
     loaders = {
         "brave": lambda d: browser_cookie3.brave(domain_name=d),
         "brave-browser": lambda d: browser_cookie3.brave(domain_name=d),
-        "brave-origin": _brave_variant("Brave-Origin", browser_cookie3),
-        "brave-nightly": _brave_variant("Brave-Browser-Nightly", browser_cookie3),
-        "brave-beta": _brave_variant("Brave-Beta", browser_cookie3),
+        "brave-origin": _brave_variant(_BRAVE_PROFILE_DIRS["brave-origin"], browser_cookie3),
+        "brave-origin-beta": _brave_variant(
+            _BRAVE_PROFILE_DIRS["brave-origin-beta"], browser_cookie3
+        ),
+        "brave-origin-nightly": _brave_variant(
+            _BRAVE_PROFILE_DIRS["brave-origin-nightly"], browser_cookie3
+        ),
+        "brave-nightly": _brave_variant(_BRAVE_PROFILE_DIRS["brave-nightly"], browser_cookie3),
+        "brave-beta": _brave_variant(_BRAVE_PROFILE_DIRS["brave-beta"], browser_cookie3),
         "chrome": lambda d: browser_cookie3.chrome(domain_name=d),
         "chromium": lambda d: browser_cookie3.chromium(domain_name=d),
         "firefox": lambda d: browser_cookie3.firefox(domain_name=d),
+        "firefox-esr": lambda d: browser_cookie3.firefox(domain_name=d),
+        "firefox-nightly": lambda d: browser_cookie3.firefox(domain_name=d),
         "edge": lambda d: browser_cookie3.edge(domain_name=d),
         "opera": lambda d: browser_cookie3.opera(domain_name=d),
         "vivaldi": lambda d: browser_cookie3.vivaldi(domain_name=d),

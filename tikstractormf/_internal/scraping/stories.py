@@ -98,7 +98,11 @@ def iter_stories(api: Any, username: str, *, limit: int | None = None,
             sid = str(it.get("id") or "")
             if sid not in page_ids or sid in parsed_page:
                 continue
-            post = parse_story_item(it, fallback_username=username, extract_audio=True)
+            post = parse_story_item(
+                it,
+                fallback_username=username,
+                extract_audio=bool(getattr(api, "extract_audio", True)),
+            )
             if not post:
                 continue
             parsed_page.add(sid)

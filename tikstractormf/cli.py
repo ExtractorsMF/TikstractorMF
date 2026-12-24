@@ -19,6 +19,12 @@ from tikstractormf._internal.command.selection import parse_target, select_conte
 from tikstractormf.auth import load_netscape_cookies as load_netscape_cookies
 from tikstractormf.downloader import DownloadStatus as DownloadStatus
 from tikstractormf.downloader import _is_forbidden as _is_forbidden
+from tikstractormf.rate_limit import (
+    DEFAULT_BATCH_COOLDOWN_MS,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_COOLDOWN_MS,
+    DEFAULT_RPS,
+)
 
 app = typer.Typer(
     add_completion=False,
@@ -70,20 +76,33 @@ def main(
     exclude: list[str] | None = typer.Option(
         None, "--exclude", help="Content types to skip: posts, stories, profile."
     ),
-    # Chrome impersonation is always on (TikTok WAF blocks plain httpx).
-    # Kept as a local default so the rest of the flow is unchanged.
-    impersonate: str | None = "chrome",
+    # Chrome impersonation is always on (TikTok WAF blocks plain httpx);
+    # --impersonate accepts any curl_cffi target, or an empty value to disable.
+    impersonate: str | None = typer.Option(
+        "chrome",
+        "--impersonate",
+        help="TLS impersonation target for curl_cffi (default: chrome)",
+    ),
     overwrite: bool = typer.Option(False, "--overwrite", help="Overwrite existing files"),
     no_rate_limit: bool = typer.Option(
         False, "--no-rate-limit", help="Disable anti rate-limit (not recommended)"
     ),
     cooldown: int = typer.Option(
-        8000, "--cooldown", help="Cooldown between downloads ms (default 8000)"
+        DEFAULT_COOLDOWN_MS,
+        "--cooldown",
+        help=f"Cooldown between downloads ms (default {DEFAULT_COOLDOWN_MS})",
     ),
     batch_cooldown: int = typer.Option(
-        180000, "--batch-cooldown", help="Cooldown every 100 downloads ms (default 120000)"
+        DEFAULT_BATCH_COOLDOWN_MS,
+        "--batch-cooldown",
+        help=(
+            f"Cooldown after every {DEFAULT_BATCH_SIZE} downloads ms "
+            f"(default {DEFAULT_BATCH_COOLDOWN_MS})"
+        ),
     ),
-    rps: float = typer.Option(2.0, "--rps", help="Requests/s for item_list API (default 2.0)"),
+    rps: float = typer.Option(
+        DEFAULT_RPS, "--rps", help=f"Requests/s for item_list API (default {DEFAULT_RPS:.1f})"
+    ),
     concurrency: int = typer.Option(4, "--concurrency", help="Parallel post fetches (default 4)"),
     download_concurrency: int = typer.Option(
         1, "--download-concurrency", help="Parallel downloads (default 1)"

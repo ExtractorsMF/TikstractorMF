@@ -48,7 +48,11 @@ class Media(BaseModel):
         file_id: str | None = None,
     ) -> str:
         """Generate filename. If template is None uses simple post_id naming,
-        otherwise gallery-dl style template."""
+        otherwise gallery-dl style template.
+
+        ``prefix`` is a legacy compatibility keyword and currently has no
+        effect.
+        """
         if template:
             from tikstractormf.template import render_filename
 
@@ -110,15 +114,18 @@ class Profile(BaseModel):
 
 # Helpers portados de background.js
 def extract_post_id(permalink: str) -> str | None:
-    """Extract post_id from permalink. Replicates content.js:311 regex /post/([^/]+)."""
+    """Legacy helper: extract post_id from a permalink.
+
+    Retained as a public compatibility helper for external imports; the core
+    pipeline parses post IDs from API items instead.
+    """
     import re
 
     m = re.search(r"/post/([^/?#]+)", permalink)
     return m.group(1) if m else None
 
 
-def sanitize_filename(name: str) -> str:
-    """Port of background.js:147-154 sanitizeFilename."""
+def _sanitize_filename_body(name: str) -> str:
     import re
 
     s = re.sub(r"[\/\\\?\*\|<>:\"\"\x00-\x1f\x7f]", "_", name)
@@ -126,4 +133,37 @@ def sanitize_filename(name: str) -> str:
     s = s.lstrip(".")
     s = re.sub(r"_+", "_", s)
     s = s.strip("_")
-    return s[:100]
+    return s
+
+
+def sanitize_filename(name: str, *, max_length: int | None = 100) -> str:
+    """Port of background.js:147-154 sanitizeFilename.
+
+    ``max_length=None`` returns the sanitized name without the legacy 100-char
+    truncation; callers that need to preserve a file extension use
+    :func:`sanitize_media_filename`.
+    """
+    s = _sanitize_filename_body(name)
+    if max_length is None:
+        return s
+    return s[:max_length]
+
+
+def sanitize_media_filename(name: str, *, max_length: int = 100) -> str:
+    """Sanitize a media filename while preserving a reasonable extension.
+
+    ``sanitize_filename`` truncates the complete name at 100 characters, which
+    can drop ``.mp4``/``.jpg`` for long template values. Truncate the stem
+    instead when the final component looks like an extension.
+    """
+    cleaned = sanitize_filename(name, max_length=None)
+    if len(cleaned) <= max_length:
+        return cleaned
+    stem, dot, ext = cleaned.rpartition(".")
+    if dot and 0 < len(ext) <= 16 and ext.replace("_", "").isalnum():
+        keep = max_length - len(ext) - 1
+        if keep > 0:
+            head = stem[:keep].rstrip("._")
+            if head:
+                return f"{head}.{ext}"
+    return cleaned[:max_length]

@@ -1,23 +1,45 @@
 """Fail-closed mode for orchestrators that cannot tolerate account restrictions."""
 from email.utils import parsedate_to_datetime
-from math import ceil
+from math import ceil, isfinite
 from time import time
 from urllib.parse import urlsplit
+
+# Cap Retry-After waits so a bogus or hostile header cannot stall the CLI.
+MAX_RETRY_AFTER_SECONDS = 3600.0
+
+
+def _parse_retry_after_value(raw: object, *, now: float | None = None) -> float | None:
+    """Parse a Retry-After value (delay-seconds or HTTP-date).
+
+    Missing or invalid values return ``None``; valid values are clamped to
+    ``[0, MAX_RETRY_AFTER_SECONDS]`` so callers can pass the result to sleep.
+    """
+    text = str(raw or "").strip()
+    if not text or len(text) > 64:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(text)
+            if parsed is None:
+                return None
+            current = time() if now is None else now
+            seconds = ceil(parsed.timestamp() - current)
+        except (ValueError, TypeError, OverflowError, OSError):
+            return None
+    if not isfinite(seconds):
+        return None
+    return min(max(0.0, seconds), MAX_RETRY_AFTER_SECONDS)
 
 
 def _retry_after(response: object) -> str:
     headers = getattr(response, "headers", {})
-    raw = str(headers.get("retry-after") or headers.get("Retry-After") or "").strip()
-    if not raw or len(raw) > 64:
+    raw = headers.get("retry-after") or headers.get("Retry-After") or ""
+    seconds = _parse_retry_after_value(raw)
+    if seconds is None:
         return ""
-    try:
-        if raw.isascii() and raw.isdigit():
-            seconds = min(int(raw), 2**63 - 1)
-        else:
-            seconds = max(0, ceil(parsedate_to_datetime(raw).timestamp() - time()))
-    except (ValueError, TypeError, OverflowError, OSError):
-        return ""
-    return f"; Retry-After: {seconds}"
+    return f"; Retry-After: {seconds:g}"
 
 
 class SiteRestriction(BaseException):

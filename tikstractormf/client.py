@@ -29,16 +29,23 @@ from tikstractormf.downloader import (
     download_profile_pic,
 )
 from tikstractormf.models import Media, Post, Profile
+from tikstractormf.rate_limit import (
+    DEFAULT_BATCH_COOLDOWN_MS,
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_COOLDOWN_MS,
+    DEFAULT_RPS,
+    BatchCooldownLimiter,
+    RateLimitConfig,
+)
 
 
 def _coerce_cookies(cookies: str | Path | dict[str, str] | httpx.Cookies | Any) -> Any:
     """Normalise every accepted ``cookies`` input into a CookieJar.
 
     A plain dict was previously stored as-is: ``get_csrf_token`` still worked
-    through its fallback, but the Playwright path received a mapping where it
-    expected Cookie objects and produced an *empty* cookie list, so the DOM
-    scraper ran with no session at all. Normalising here means one shape for
-    every consumer.
+    through its fallback, but cookie consumers expecting ``Cookie`` objects
+    received an empty list and the scraper ran with no session at all.
+    Normalising here means one shape for every consumer.
     """
     if isinstance(cookies, dict):
         return load_cookies_dict(cookies, domain=".tiktok.com")
@@ -46,6 +53,13 @@ def _coerce_cookies(cookies: str | Path | dict[str, str] | httpx.Cookies | Any) 
 
 
 class Tiktokscraper:
+    """Public facade over the TikTok API and media downloader.
+
+    Use the documented methods (``get_posts``, ``iter_posts``, ``download``,
+    ``refresh_media``, ...) instead of private API attributes. Methods with a
+    leading underscore are internal/legacy and may change without notice.
+    """
+
     def __init__(
         self,
         cookies: str | Path | httpx.Cookies | Any,
@@ -53,9 +67,9 @@ class Tiktokscraper:
         impersonate: str | None = "chrome",
         timeout: float = 15.0,
         rate_limit: bool = True,
-        cooldown_ms: int = 8000,
-        cooldown_after_100_ms: int = 180000,
-        rps: float = 2.0,
+        cooldown_ms: int = DEFAULT_COOLDOWN_MS,
+        cooldown_after_100_ms: int = DEFAULT_BATCH_COOLDOWN_MS,
+        rps: float = DEFAULT_RPS,
         archive: bool = False,
         archive_root: str | Path | None = None,
         diagnostics_dir: str | Path | None = None,
@@ -77,7 +91,8 @@ class Tiktokscraper:
                 print(
                     "tikstractormf: curl_cffi not installed; "
                     "disabling Chrome impersonation. "
-                    "Install with: pip install 'tikstractormf[antibot]'",
+                    "Install with: pip install tikstractormf "
+                    "(curl_cffi is a core dependency)",
                     file=sys.stderr,
                 )
                 impersonate = None
@@ -96,12 +111,11 @@ class Tiktokscraper:
         self._download_client: Any = None
         self._claims = DownloadClaims()
         self._state_lock = threading.RLock()
-        from tikstractormf.rate_limit import BatchCooldownLimiter, RateLimitConfig
 
         self.rate_limit = rate_limit
         self.download_limiter = BatchCooldownLimiter(
             cooldown_ms=cooldown_ms if rate_limit else 0,
-            batch_size=50,
+            batch_size=DEFAULT_BATCH_SIZE,
             batch_cooldown_ms=cooldown_after_100_ms if rate_limit else 0,
             enabled=rate_limit,
         )
@@ -124,6 +138,34 @@ class Tiktokscraper:
 
     def get_post(self, username: str, post_id: str, *, kind: str = "video") -> Post | None:
         return self.api.get_post(username, post_id, kind=kind)
+
+    def refresh_media(
+        self,
+        username: str,
+        post_id: str,
+        index: int,
+        *,
+        kind: str = "video",
+    ) -> Media | None:
+        """Return a fresh Media for ``(post_id, index)`` from the post page.
+
+        Best-effort refresh used after a CDN 403 or expired URL. Keeps the
+        underlying API helpers internal so callers do not depend on their
+        private storage or signature.
+        """
+        clean_user = username.lstrip("@").split("/")[0]
+        post = self.api._fetch_post_from_page(
+            clean_user,
+            post_id,
+            item=self.api._item_by_id.get(post_id),
+            kind=kind,
+        )
+        if post is None:
+            return None
+        for media in post.media:
+            if media.index == index:
+                return media
+        return None
 
     def iter_posts(
         self, username: str, *, limit: int | None = None, exclude_reposts: bool = True,

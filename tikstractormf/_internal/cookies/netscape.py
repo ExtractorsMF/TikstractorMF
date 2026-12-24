@@ -89,11 +89,11 @@ def load_netscape_cookies(
     Tolerates scrapmf-source lines, spaces vs TABs, ``#HttpOnly_``, empty lines,
     and rows whose include-subdomains flag disagrees with the domain's leading
     dot. A CookieJar rather than ``httpx.Cookies`` avoids CookieConflict when the
-    same name exists on different domains (e.g. sessionid on tiktok +
-    instagram).
+    same name exists on different domains (e.g. sessionid on .tiktok.com and
+    another domain in the same export).
 
-    The file is parsed in memory. It used to be rewritten into a
-    ``tempfile.mktemp()`` file because ``MozillaCookieJar.load()`` requires a
+    The file is parsed in memory. It used to be written to a temporary file via
+    an insecure temp-name API because ``MozillaCookieJar.load()`` requires a
     filename, which left live session cookies on disk as world-readable
     ``0o644`` and exposed a symlink race before the write.
     """
