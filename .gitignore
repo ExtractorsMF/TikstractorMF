@@ -23,12 +23,6 @@ scripts/*_requests*.json
 # Frozen pre-refactor cookie loader, used as the oracle in
 # tests/test_cookie_loading.py. Not part of the package.
 .old_auth_for_tests.py
-# Project memory / agent instructions (local, not shipped)
-docs/
-AGENTS.md
-llms.txt
-llms-full.txt
-review.md
 
 # OS
 .DS_Store
@@ -41,5 +35,6 @@ Thumbs.db
 example/
 
 # Keep local agent data out of Git, but version installed skills and their lockfile.
+AGENTS.md
 .agents/*
 !.agents/skills/
