@@ -40,14 +40,14 @@ jobs:
           git config user.email "semantic-release-bot@users.noreply.github.com"
 
       # PSR invoked directly with explicit flags:
-      #   --no-changelog  : CHANGELOG.md is maintained manually in-repo; PSR
-      #                     must only bump version, tag and publish the release
+      #   --no-changelog  : this project does not maintain a CHANGELOG.md;
+      #                     PSR only bumps version, tags and publishes
       #   --push          : pushes commit + tag
       #   --vcs-release   : creates the GitHub Release with notes from commits
       # NOTE: no --strict, because when the version was already released
       # (e.g. first push with tag v1.0.0 at HEAD) PSR would exit with code 2.
       # NOTE: PSR v9 reads the token from GH_TOKEN (not GITHUB_TOKEN)
-      - name: Semantic Release (bump + tag + release, manual changelog untouched)
+      - name: Semantic Release (bump + tag + release, no changelog)
         id: release
         run: |
           uv run semantic-release \

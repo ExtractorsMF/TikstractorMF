@@ -142,10 +142,9 @@ uv run --frozen ruff check .
 uv run --frozen mypy tikstractormf scripts
 ```
 
-CI runs the test suite, ruff and mypy. See `CHANGELOG.md` for release history and
-`tests/` for behavioral/contract coverage. The repository has no separate
-documentation tree; this README, the CLI help, the changelog and the tests are the
-reference.
+CI runs the test suite, ruff and mypy. See `tests/` for behavioral/contract
+coverage. The repository has no separate documentation tree; this README, the CLI
+help and the tests are the reference.
 
 ## Key constraints
 

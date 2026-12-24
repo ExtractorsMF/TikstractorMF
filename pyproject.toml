@@ -77,7 +77,6 @@ dev = [
 Homepage = "https://github.com/ExtractorsMF/TikstractorMF"
 Repository = "https://github.com/ExtractorsMF/TikstractorMF"
 Issues = "https://github.com/ExtractorsMF/TikstractorMF/issues"
-Changelog = "https://github.com/ExtractorsMF/TikstractorMF/blob/main/CHANGELOG.md"
 
 [project.scripts]
 tikstractormf = "tikstractormf.cli:app"

@@ -19,10 +19,15 @@ def test_docker_full_stage_copies_research_scripts():
     assert "uv run --frozen playwright install chromium" in full_stage
 
 
-def test_release_workflow_keeps_manual_changelog_untouched():
+def test_project_has_no_unused_changelog_file():
+    assert not (ROOT / "CHANGELOG.md").exists()
+    assert "CHANGELOG.md" not in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "CHANGELOG.md" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_release_workflow_documents_no_changelog():
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "NO CHANGELOG.md" not in workflow
-    assert "CHANGELOG.md is maintained manually" in workflow
+    assert "does not maintain a CHANGELOG.md" in workflow
     assert "--no-changelog" in workflow
 
 
