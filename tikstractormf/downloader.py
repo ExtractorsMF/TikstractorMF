@@ -42,7 +42,7 @@ from tikstractormf._internal.downloads.targets import _split_subfolder as _split
 from tikstractormf._internal.downloads.targets import is_valid_media_url as is_valid_media_url
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
 from tikstractormf.auth import cookie_header_for_url
-from tikstractormf.models import Media, sanitize_filename
+from tikstractormf.models import Media, sanitize_filename, sanitize_media_filename
 from tikstractormf.rate_limit import BatchCooldownLimiter
 
 # Global limiter por defecto (port background.js:16-17). Se puede inyectar otro por llamada.
@@ -248,7 +248,7 @@ def download_media(
         )
     else:
         filename = media.filename()
-    filename = sanitize_filename(filename)
+    filename = sanitize_media_filename(filename)
     out = dest / filename
 
     key = (media.post_id, media.index, _version)
