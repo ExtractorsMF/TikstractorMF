@@ -20,6 +20,25 @@ _TIKTOK_CDN_HOST_SUFFIXES = (
 _CDN_FORWARD_COOKIE_NAMES = frozenset({"msToken", "tt_chain_token"})
 
 
+def _snapshot_cookies(cookies: Any) -> list[Any]:
+    """Return a stable snapshot of the jar for lock-free iteration.
+
+    ``CookieJar.set_cookie`` takes the jar's internal ``_cookies_lock``, but
+    iteration does not. While one thread rotates msToken/tt_chain_token from an
+    API response, download workers may be reading the same jar; iterating the
+    live object can raise ``RuntimeError: dictionary changed size during
+    iteration``. Take the same lock and copy before iterating.
+    """
+    if not cookies:
+        return []
+    jar = cookies.jar if isinstance(cookies, httpx.Cookies) else cookies
+    lock = getattr(jar, "_cookies_lock", None)
+    if lock is None:
+        return list(jar)
+    with lock:
+        return list(jar)
+
+
 def cookie_header_for_url(
     cookies: Any,
     url: str,
@@ -38,7 +57,7 @@ def cookie_header_for_url(
 
     cdn_host = any(host.endswith(suffix) for suffix in _TIKTOK_CDN_HOST_SUFFIXES)
     parts: list[str] = []
-    for cookie in cookies or ():
+    for cookie in _snapshot_cookies(cookies):
         name = getattr(cookie, "name", None)
         value = getattr(cookie, "value", None)
         domain = getattr(cookie, "domain", None)
@@ -67,16 +86,15 @@ def cookie_header_for_url(
 
 def get_csrf_token(cookies: http.cookiejar.CookieJar | httpx.Cookies) -> str | None:
     """Extract a CSRF-like token from cookies (TikTok uses msToken/tt_chain_token)."""
-    names = ("csrftoken", "msToken", "tt_chain_token", "sessionid")
-    if isinstance(cookies, httpx.Cookies):
-        for n in names:
-            v = cookies.get(n)
-            if v:
-                return str(v)
-        return None
-    for c in cookies:
-        if getattr(c, "name", None) in names:
-            value = getattr(c, "value", None)
-            if value:
-                return str(value)
+    # Prefer the most specific token first while reading a locked snapshot so a
+    # concurrent rotation cannot mutate the jar during iteration.
+    found: dict[str, str] = {}
+    for cookie in _snapshot_cookies(cookies):
+        name = getattr(cookie, "name", None)
+        value = getattr(cookie, "value", None)
+        if name in {"csrftoken", "msToken", "tt_chain_token", "sessionid"} and value:
+            found.setdefault(name, str(value))
+    for name in ("csrftoken", "msToken", "tt_chain_token", "sessionid"):
+        if name in found:
+            return found[name]
     return None
