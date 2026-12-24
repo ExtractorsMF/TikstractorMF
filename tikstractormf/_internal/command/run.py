@@ -173,17 +173,12 @@ def _execute_scrape(
                     ):
                         refreshed = True
                         try:
-                            fresh_post = scraper.api._fetch_post_from_page(
-                                username, media.post_id,
-                                item=scraper.api._item_by_id.get(media.post_id),
+                            fresh_media = scraper.refresh_media(
+                                username,
+                                media.post_id,
+                                media.index,
                                 kind=post_kind if post_id else "video",
                             )
-                            fresh_media = None
-                            if fresh_post is not None:
-                                for m in fresh_post.media:
-                                    if m.index == media.index:
-                                        fresh_media = m
-                                        break
                             if fresh_media is not None:
                                 media.url = fresh_media.url
                                 media.fallback_urls = list(fresh_media.fallback_urls)

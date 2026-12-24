@@ -46,6 +46,13 @@ def _coerce_cookies(cookies: str | Path | dict[str, str] | httpx.Cookies | Any) 
 
 
 class Tiktokscraper:
+    """Public facade over the TikTok API and media downloader.
+
+    Use the documented methods (``get_posts``, ``iter_posts``, ``download``,
+    ``refresh_media``, ...) instead of private API attributes. Methods with a
+    leading underscore are internal/legacy and may change without notice.
+    """
+
     def __init__(
         self,
         cookies: str | Path | httpx.Cookies | Any,
@@ -124,6 +131,34 @@ class Tiktokscraper:
 
     def get_post(self, username: str, post_id: str, *, kind: str = "video") -> Post | None:
         return self.api.get_post(username, post_id, kind=kind)
+
+    def refresh_media(
+        self,
+        username: str,
+        post_id: str,
+        index: int,
+        *,
+        kind: str = "video",
+    ) -> Media | None:
+        """Return a fresh Media for ``(post_id, index)`` from the post page.
+
+        Best-effort refresh used after a CDN 403 or expired URL. Keeps the
+        underlying API helpers internal so callers do not depend on their
+        private storage or signature.
+        """
+        clean_user = username.lstrip("@").split("/")[0]
+        post = self.api._fetch_post_from_page(
+            clean_user,
+            post_id,
+            item=self.api._item_by_id.get(post_id),
+            kind=kind,
+        )
+        if post is None:
+            return None
+        for media in post.media:
+            if media.index == index:
+                return media
+        return None
 
     def iter_posts(
         self, username: str, *, limit: int | None = None, exclude_reposts: bool = True,
