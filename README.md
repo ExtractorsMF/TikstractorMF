@@ -120,6 +120,17 @@ docker run --rm \
   --cookies /cookies.txt --dest /dl @user
 ```
 
+The `full` image also includes `scripts/research_tiktok.py`; run it by overriding
+the entrypoint (the helper writes `docs/research/tiktok_evidence.json` by default):
+
+```bash
+docker run --rm --entrypoint python \
+  -v $(pwd)/cookies.txt:/cookies.txt:ro \
+  -v $(pwd)/research:/app/docs/research \
+  ghcr.io/extractorsmf/tikstractormf:full \
+  scripts/research_tiktok.py --cookies /cookies.txt --url https://www.tiktok.com/@user
+```
+
 - `TIKTOK_USE_SANDBOX=1` is set in the `full` image so Playwright works unprivileged.
 - Multi-arch: `linux/amd64`, `linux/arm64`.
 

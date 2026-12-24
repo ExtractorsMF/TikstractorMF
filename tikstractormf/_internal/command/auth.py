@@ -11,7 +11,7 @@ import typer
 from tikstractormf._internal.command.output import err_console
 from tikstractormf.auth import load_netscape_cookies
 
-try:  # browser_cookie3 is an optional extra
+try:  # browser_cookie3 is a core dependency; keep the import optional here
     from browser_cookie3 import BrowserCookieError as _BrowserCookieError
 except ImportError:  # pragma: no cover
 

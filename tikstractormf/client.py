@@ -43,10 +43,9 @@ def _coerce_cookies(cookies: str | Path | dict[str, str] | httpx.Cookies | Any) 
     """Normalise every accepted ``cookies`` input into a CookieJar.
 
     A plain dict was previously stored as-is: ``get_csrf_token`` still worked
-    through its fallback, but the Playwright path received a mapping where it
-    expected Cookie objects and produced an *empty* cookie list, so the DOM
-    scraper ran with no session at all. Normalising here means one shape for
-    every consumer.
+    through its fallback, but cookie consumers expecting ``Cookie`` objects
+    received an empty list and the scraper ran with no session at all.
+    Normalising here means one shape for every consumer.
     """
     if isinstance(cookies, dict):
         return load_cookies_dict(cookies, domain=".tiktok.com")
@@ -92,7 +91,8 @@ class Tiktokscraper:
                 print(
                     "tikstractormf: curl_cffi not installed; "
                     "disabling Chrome impersonation. "
-                    "Install with: pip install 'tikstractormf[antibot]'",
+                    "Install with: pip install tikstractormf "
+                    "(curl_cffi is a core dependency)",
                     file=sys.stderr,
                 )
                 impersonate = None

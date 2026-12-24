@@ -314,9 +314,10 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
     """Load cookies directly from the browser (brave/chrome/firefox)
     like gallery-dl --cookies-from-browser.
 
-    On Linux copies the DB to /tmp to avoid database locked while the browser is open.
-    Note: browser-cookie3 may leave a temporary copy of the cookie DB in /tmp;
-    ensure /tmp is cleared on reboot or use a private temp dir.
+    Direct Firefox reads copy the cookie DB to a private 0600 temporary file
+    created with ``tempfile.mkstemp`` and remove it after reading; Flatpak
+    Chromium reads open the DB read-only. Third-party ``browser_cookie3``
+    loaders may still use their own temporary files.
     """
     b = browser.lower()
 
@@ -347,7 +348,8 @@ def load_from_browser(browser: str, *, domain: str = "tiktok.com") -> http.cooki
     except ImportError as e:
         raise ImportError(
             "browser-cookie3 not installed. "
-            "pip install 'tikstractormf[browser]' or 'browser-cookie3'"
+            "Install with: pip install tikstractormf "
+            "(browser-cookie3 is a core dependency) or pip install browser-cookie3"
         ) from e
 
     # Brave ships several independent profiles under the same config root, and

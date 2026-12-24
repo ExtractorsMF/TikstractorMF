@@ -220,7 +220,8 @@ class CurlClient:
         except ImportError as exc:  # pragma: no cover - depends on env
             raise ImportError(
                 "--impersonate requires curl_cffi. "
-                "Install it with: pip install 'tikstractormf[antibot]'"
+                "Install it with: pip install tikstractormf "
+                "(curl_cffi is a core dependency)"
             ) from exc
 
         self.impersonate = impersonate
