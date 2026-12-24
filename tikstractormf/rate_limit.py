@@ -8,6 +8,7 @@ Compatible with gallery-dl --sleep-request / yt-dlp --sleep-interval
 from __future__ import annotations
 
 import random
+import threading
 import time
 from dataclasses import dataclass
 
@@ -31,23 +32,25 @@ class FixedCooldownLimiter:
         self.jitter = jitter
         self.enabled = enabled
         self._last: float | None = None
+        self._lock = threading.Lock()
 
     def wait(self) -> None:
         if not self.enabled or self.cooldown_ms <= 0:
             return
-        now = time.monotonic() * 1000
-        if self._last is None:
-            self._last = now
-            return
-        elapsed = now - self._last
-        wait_ms = self.cooldown_ms - elapsed
-        if wait_ms > 0:
-            # jitter ±
-            if self.jitter:
-                wait_ms *= 1 + random.uniform(-self.jitter, self.jitter)
-                wait_ms = max(0, wait_ms)
-            time.sleep(wait_ms / 1000)
-        self._last = time.monotonic() * 1000
+        with self._lock:
+            now = time.monotonic() * 1000
+            if self._last is None:
+                self._last = now
+                return
+            elapsed = now - self._last
+            wait_ms = self.cooldown_ms - elapsed
+            if wait_ms > 0:
+                # jitter ±
+                if self.jitter:
+                    wait_ms *= 1 + random.uniform(-self.jitter, self.jitter)
+                    wait_ms = max(0, wait_ms)
+                time.sleep(wait_ms / 1000)
+            self._last = time.monotonic() * 1000
 
 
 class BatchCooldownLimiter(FixedCooldownLimiter):
@@ -68,16 +71,21 @@ class BatchCooldownLimiter(FixedCooldownLimiter):
         self._last_batch: int = 0
 
     def increment(self) -> None:
-        self._count += 1
-        # if it is a batch multiple and not the same milestone
-        milestone = (self._count // self.batch_size) * self.batch_size
-        if milestone > 0 and milestone != self._last_batch and self._count % self.batch_size == 0:
-            self._last_batch = milestone
-            if self.enabled and self.batch_cooldown_ms > 0:
-                wait = self.batch_cooldown_ms / 1000
-                if self.jitter:
-                    wait *= 1 + random.uniform(-self.jitter, self.jitter)
-                time.sleep(max(0, wait))
+        with self._lock:
+            self._count += 1
+            # if it is a batch multiple and not the same milestone
+            milestone = (self._count // self.batch_size) * self.batch_size
+            if (
+                milestone > 0
+                and milestone != self._last_batch
+                and self._count % self.batch_size == 0
+            ):
+                self._last_batch = milestone
+                if self.enabled and self.batch_cooldown_ms > 0:
+                    wait = self.batch_cooldown_ms / 1000
+                    if self.jitter:
+                        wait *= 1 + random.uniform(-self.jitter, self.jitter)
+                    time.sleep(max(0, wait))
 
     def wait(self) -> None:
         # Solo pacing: el conteo (y el cooldown de lote) se hace tras una
@@ -123,6 +131,7 @@ class ApiRateLimiter:
         self._base_interval = 1.0 / rps if rps > 0 else 0.0
         self._penalty = 1.0
         self._ok_streak = 0
+        self._lock = threading.Lock()
 
     @property
     def base_interval(self) -> float:
@@ -147,8 +156,9 @@ class ApiRateLimiter:
         """Call on 429 (or any rate-limit signal): back off harder."""
         if not self.enabled:
             return
-        self._penalty = min(self._penalty * self.penalty_factor, self._max_penalty())
-        self._ok_streak = 0
+        with self._lock:
+            self._penalty = min(self._penalty * self.penalty_factor, self._max_penalty())
+            self._ok_streak = 0
 
     def relax(self) -> None:
         """Call on success: decay the penalty back toward the base rate.
@@ -159,23 +169,27 @@ class ApiRateLimiter:
         """
         if not self.enabled or self._penalty <= 1.0:
             return
-        self._ok_streak += 1
-        if self._ok_streak >= self.relax_after:
-            self._penalty = max(1.0, self._penalty * self.relax_factor)
-            self._ok_streak = 0
+        with self._lock:
+            if self._penalty <= 1.0:
+                return
+            self._ok_streak += 1
+            if self._ok_streak >= self.relax_after:
+                self._penalty = max(1.0, self._penalty * self.relax_factor)
+                self._ok_streak = 0
 
     def wait(self) -> None:
         if not self.enabled or self._base_interval <= 0:
             return
-        now = time.monotonic()
-        if self._last is None:
-            self._last = now
-            return
-        elapsed = now - self._last
-        wait = self.current_interval() - elapsed
-        if wait > 0:
-            time.sleep(wait)
-        self._last = time.monotonic()
+        with self._lock:
+            now = time.monotonic()
+            if self._last is None:
+                self._last = now
+                return
+            elapsed = now - self._last
+            wait = self.current_interval() - elapsed
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
 
 
 def backoff_sleep(

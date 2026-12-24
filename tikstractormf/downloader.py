@@ -11,15 +11,16 @@ User rules:
 
 from __future__ import annotations
 
-import json
+import errno
+import os
 import random
-import re
-import time
+import threading
+import uuid
+import weakref
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 
@@ -28,34 +29,21 @@ from tikstractormf._backend import (
     StreamClient,
     is_transient_error,
 )
+from tikstractormf._internal.downloads.diagnostics import _is_forbidden as _is_forbidden
+from tikstractormf._internal.downloads.diagnostics import _redact_headers as _redact_headers
+from tikstractormf._internal.downloads.diagnostics import (
+    _save_403_diagnostic as _save_403_diagnostic,
+)
+from tikstractormf._internal.downloads.diagnostics import _status_code as _status_code
+from tikstractormf._internal.downloads.targets import _CDN_HOST_SUFFIXES as _CDN_HOST_SUFFIXES
+from tikstractormf._internal.downloads.targets import CONTENT_DIRS as CONTENT_DIRS
+from tikstractormf._internal.downloads.targets import DownloadClaims as DownloadClaims
+from tikstractormf._internal.downloads.targets import _split_subfolder as _split_subfolder
+from tikstractormf._internal.downloads.targets import is_valid_media_url as is_valid_media_url
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
 from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, sanitize_filename
 from tikstractormf.rate_limit import BatchCooldownLimiter
-
-# Allowlist same as background.js:112-116
-# Hostname suffixes Meta serves media from.
-#
-# Matched as a *domain suffix*, never as a substring. Two reasons:
-#   * the CDN rotates regional hosts (instagram.fpei1-1.fna.fbcdn.net,
-#     scontent-xx.cdninstagram.com), so pinning literal hosts would go stale,
-#     while a suffix keeps working for a POP we have never seen;
-#   * a substring match accepts any host that merely embeds the name, which is
-#     what let https://instagram.evil.test/x.jpg and
-#     https://scontent.evil.com/v/t51.1/a.jpg through.
-#
-# "instagram" and "threads" are deliberately absent: those are brand names, not
-# hostnames.
-_CDN_HOST_SUFFIXES = (
-    ".tiktok.com",
-    ".tiktokv.com",
-    ".tiktokcdn.com",
-    ".tiktokcdn-us.com",
-    ".tiktokcdn-eu.com",
-    ".muscdn.com",
-    ".byteoversea.com",
-    ".ibytedtos.com",
-)
 
 # Global limiter por defecto (port background.js:16-17). Se puede inyectar otro por llamada.
 _default_limiter = BatchCooldownLimiter(
@@ -68,9 +56,40 @@ _default_limiter = BatchCooldownLimiter(
 _DEFAULT_CONSECUTIVE_403 = [0]
 
 
-# Directories that already represent one media type. Landing in one of them is
-# taken as "the caller decided where things go", so no further split happens.
-CONTENT_DIRS = frozenset({"photos", "videos", "profile", "posts"})
+# Serialize publication and ownership recording for a destination. Weak values
+# avoid retaining one lock per downloaded filename for the process lifetime.
+_finalize_locks: weakref.WeakValueDictionary[Path, Any] = weakref.WeakValueDictionary()
+_finalize_locks_guard = threading.Lock()
+
+
+def _finalize_lock(path: Path) -> Any:
+    with _finalize_locks_guard:
+        lock = _finalize_locks.get(path)
+        if lock is None:
+            lock = threading.Lock()
+            _finalize_locks[path] = lock
+        return lock
+
+
+def _publish_download(tmp: Path, out: Path, *, overwrite: bool) -> None:
+    """Publish a complete transfer; the caller holds the destination lock."""
+    if overwrite:
+        tmp.replace(out)
+        return
+    try:
+        # Same-directory hard link is atomic and fails if out already exists.
+        os.link(tmp, out)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSYS, errno.ENOTSUP, errno.EPERM):
+            raise
+        # Filesystems such as FAT do not allow hard links. Preserve the old
+        # atomic rename on those volumes, serialized within this process.
+        if out.exists():
+            raise FileExistsError(f"download target already exists: {out}") from exc
+        tmp.replace(out)
+    else:
+        tmp.unlink()
+
 
 # Browser-like headers: video endpoints (/v/t65.*) reject python-httpx UA with 403.
 CDN_HEADERS = {
@@ -89,68 +108,6 @@ CDN_HEADERS = {
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "cross-site",
 }
-
-
-def _split_subfolder(media: Media, dest: Path) -> str | None:
-    """Subdirectory for this media, or None to write straight into ``dest``.
-
-    Behaviour (unchanged, previously inlined):
-
-    ==================  ==========  ==========================
-    media                dest.name   result
-    ==================  ==========  ==========================
-    avatar               any but     ``profile``
-                        ``profile``
-    any                  one of      written into dest
-                        CONTENT_DIRS
-    video                anything    ``videos``
-                        else
-    image                anything    ``photos``
-                        else
-    ==================  ==========  ==========================
-
-    Note the folder comes from ``media.type`` (what the API declares), while the
-    file extension comes from the URL. The two are independent: a ``.webm`` video
-    is ``type="video"`` and therefore lands in ``videos/``.
-    """
-    if media.id.endswith("_profile"):
-        return None if dest.name == "profile" else "profile"
-    if getattr(media, "story", False):
-        return None if dest.name == "stories" else "stories"
-    if dest.name in CONTENT_DIRS:
-        return None
-    if media.type == "video":
-        return "videos"
-    if media.type == "audio":
-        return "audio"
-    return "photos"
-
-
-def is_valid_media_url(url: str) -> bool:
-    """Port background.js:96-144 isValidMediaUrl, with a domain-suffix host check."""
-    if not url or not isinstance(url, str):
-        return False
-    try:
-        u = urlparse(url)
-        if u.scheme != "https":
-            return False
-        # A fully-qualified name may arrive with a trailing dot.
-        host = u.netloc.lower().rstrip(".")
-        # s[1:] allows the bare registrable domain (cdninstagram.com); otherwise
-        # the dot must match exactly one label boundary, so cdninstagram.com.evil.io
-        # and notcdninstagram.com are both rejected.
-        if not any(host == s[1:] or host.endswith(s) for s in _CDN_HOST_SUFFIXES):
-            return False
-        path = u.path.lower()
-        has_ext = bool(re.search(r"\.(jpg|jpeg|png|webp|gif|mp4|webm|mov|avi)(\?|$)", path))
-        has_media_path = (
-            "/v/t51." in path or "/image/" in path or "/video/" in path or "/media/" in path
-            or "/obj/" in path or "/tos/" in path
-        )
-        has_qs = bool(u.query)
-        return has_ext or has_media_path or has_qs
-    except Exception:
-        return False
 
 
 # Retry policy for transient network errors (DNS resolution flaps, timeouts,
@@ -212,90 +169,6 @@ class DownloadOutcome:
     status: DownloadStatus
 
 
-def _status_code(exc: BaseException) -> int | None:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code
-    curl = None
-    try:
-        from tikstractormf._backend import _curl_exc
-
-        curl = _curl_exc()
-    except Exception:
-        curl = None
-    if curl is not None and isinstance(exc, curl.HTTPError):
-        resp = getattr(exc, "response", None)
-        sc = getattr(resp, "status_code", None)
-        return int(sc) if sc is not None else None
-    sc = getattr(exc, "status_code", None)
-    return int(sc) if sc is not None else None
-
-
-def _is_forbidden(exc: BaseException) -> bool:
-    return _status_code(exc) == 403
-
-
-def _redact_headers(headers: dict[str, Any] | None) -> dict[str, str]:
-    out: dict[str, str] = {}
-    if not headers:
-        return out
-    sensitive = ("cookie", "set-cookie", "authorization", "x-csrf-token")
-    for k, v in headers.items():
-        lk = str(k).lower()
-        if lk in sensitive or "token" in lk:
-            out[str(k)] = "[REDACTED]"
-        else:
-            out[str(k)] = str(v)
-    return out
-
-
-def _save_403_diagnostic(
-    path: Path,
-    *,
-    media: Media,
-    url: str,
-    request_headers: dict[str, str],
-    response: Any = None,
-    exc: BaseException | None = None,
-) -> None:
-    try:
-        body_snippet = ""
-        resp_headers: dict[str, str] = {}
-        status_code: int | None = None
-        if response is not None:
-            status_code = getattr(response, "status_code", None)
-            try:
-                resp_headers = _redact_headers(dict(getattr(response, "headers", {}) or {}))
-            except Exception:
-                resp_headers = {}
-            try:
-                text = getattr(response, "text", None)
-                if text is None and hasattr(response, "content"):
-                    text = response.content.decode("utf-8", errors="replace")
-                if text is not None:
-                    body_snippet = str(text)[:1024]
-            except Exception:
-                body_snippet = ""
-        if status_code is None and exc is not None:
-            status_code = _status_code(exc)
-        payload = {
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "media_id": media.id,
-            "post_id": media.post_id,
-            "url": url,
-            "status_code": status_code,
-            "request_headers": _redact_headers(request_headers),
-            "response_headers": resp_headers,
-            "response_body_snippet": body_snippet,
-            "exception": repr(exc) if exc is not None else None,
-        }
-        path.mkdir(parents=True, exist_ok=True)
-        filename = f"403_{media.id}_{int(time.time() * 1000)}.json"
-        text_out = json.dumps(payload, ensure_ascii=False, indent=2)
-        (path / filename).write_text(text_out, encoding="utf-8")
-    except Exception:
-        pass
-
-
 def _referer_for(media: Media, username: str | None) -> str:
     user = (username or "").lstrip("@").split("/")[0]
     if media.id.endswith("_profile") or media.post_id.endswith("_profile"):
@@ -322,6 +195,7 @@ def download_media(
     version: str | None = None,
     file_id: str | None = None,
     ledger: DownloadLedger | None = None,
+    claims: DownloadClaims | None = None,
     adopt_existing: bool = True,
     headers: dict[str, str] | None = None,
     cookies: Any = None,
@@ -340,16 +214,15 @@ def download_media(
 
     Skipping happens at three levels, cheapest first:
 
-    1. ``(post_id, index)`` already in ``ledger`` — immune to the filename
-       changing (a fixed extension guess, a different template, a date that
-       rolled over);
+    1. ``(post_id, index)`` already in ``ledger`` and its recorded file exists —
+       immune to filename changes (a different template or date);
     2. the exact destination file exists — records it in the ledger;
     3. with ``adopt_existing``, a file for the same ``post_id`` under a different
        name is adopted — this is what saves a historical archive from being
        re-downloaded when the naming scheme is corrected.
 
-    Levels 2 and 3 make the ledger self-seeding: the first run after upgrading
-    behaves exactly as before (filename dedup) while filling the ledger.
+    Levels 2 and 3 also verify pathless keys injected by ScrapMF and repair
+    stale entries from earlier versions. If no file exists, download again.
     ``overwrite`` bypasses all three.
     """
     if not is_valid_media_url(media.url):
@@ -378,24 +251,39 @@ def download_media(
     filename = sanitize_filename(filename)
     out = dest / filename
 
+    key = (media.post_id, media.index, _version)
+    if claims is not None and not overwrite:
+        claims.check(out, key)
     if not overwrite:
         # 1. the ledger knows about it under any name
-        if ledger is not None and ledger.has(media.post_id, media.index, _version):
+        known = ledger is not None and ledger.has(media.post_id, media.index, _version)
+        if known and ledger is not None:
             recorded = ledger.path_for(media.post_id, media.index, _version)
-            return DownloadOutcome(recorded or out, DownloadStatus.SKIPPED)
+            if recorded is not None and recorded.is_file():
+                if claims is not None:
+                    claims.record(recorded, key)
+                return DownloadOutcome(recorded, DownloadStatus.SKIPPED)
         # 2. the exact file is already there -> adopt it into the ledger
-        if out.exists():
+        if out.is_file():
+            if claims is not None:
+                claims.record(out, key)
             if ledger is not None:
                 ledger.record(media.post_id, media.index, out, _version)
-            return DownloadOutcome(out, DownloadStatus.ADOPTED)
+            return DownloadOutcome(
+                out, DownloadStatus.SKIPPED if known else DownloadStatus.ADOPTED,
+            )
         # 3. the same post under a *different* name (extension fix, template
         #    change, date rollover). The ledger starts empty on the first run
         #    after such a change, so without this the whole archive re-downloads.
         if adopt_existing and ledger is not None:
             adopted = find_existing_for_post(dest, media.post_id, media.index)
             if adopted is not None:
+                if claims is not None:
+                    claims.record(adopted, key)
                 ledger.record(media.post_id, media.index, adopted, _version)
-                return DownloadOutcome(adopted, DownloadStatus.ADOPTED)
+                return DownloadOutcome(
+                    adopted, DownloadStatus.SKIPPED if known else DownloadStatus.ADOPTED
+                )
 
     # Anti rate-limit: wait cooldown before downloading (port background.js:789-792)
     use_limiter = limiter if limiter is not None else _default_limiter
@@ -417,7 +305,9 @@ def download_media(
     import sys
     import time as _time
 
-    tmp = out.with_name(out.name + ".part")
+    # A unique temporary name prevents parallel calls (or separate processes)
+    # from writing, truncating or deleting each other's in-flight transfer.
+    tmp = out.with_name(f"{out.name}.{uuid.uuid4().hex}.part")
     last_exc: BaseException | None = None
     urls_to_try = [media.url] + [
         u
@@ -464,18 +354,30 @@ def download_media(
                         with tmp.open("wb") as f:
                             for chunk in r.iter_bytes(chunk_size=8192):
                                 f.write(chunk)
-                    tmp.replace(out)
+                    with _finalize_lock(out):
+                        _publish_download(tmp, out, overwrite=overwrite)
+                        if claims is not None:
+                            claims.record(out, key, overwrite=overwrite)
+                        if ledger is not None:
+                            ledger.record(media.post_id, media.index, out, _version)
                     # Reset the consecutive-403 counter on success.
                     counter[0] = 0
                     # El cooldown de lote se cuenta solo tras una descarga exitosa.
                     if hasattr(use_limiter, "increment"):
                         use_limiter.increment()
-                    if ledger is not None:
-                        ledger.record(media.post_id, media.index, out, _version)
                     return DownloadOutcome(out, DownloadStatus.DOWNLOADED)
                 except Exception as e:
                     last_exc = e
                     tmp.unlink(missing_ok=True)
+                    if isinstance(e, FileExistsError) and out.is_file():
+                        recorded = (
+                            ledger.path_for(media.post_id, media.index, _version)
+                            if ledger is not None else None
+                        )
+                        if recorded == out or (claims is not None and claims.owns(out, key)):
+                            if claims is not None:
+                                claims.record(out, key)
+                            return DownloadOutcome(out, DownloadStatus.SKIPPED)
                     if stop_on_restriction:
                         raise
                     retryable = is_transient_error(e) or _is_forbidden(e)
@@ -528,6 +430,7 @@ def download_media(
             raise last_exc
         raise RuntimeError("download loop exited without result") from last_exc
     finally:
+        tmp.unlink(missing_ok=True)
         if close_client:
             client.close()
 
@@ -547,6 +450,7 @@ def download_profile_pic(
     version: str | None = None,
     file_id: str | None = None,
     ledger: DownloadLedger | None = None,
+    claims: DownloadClaims | None = None,
     adopt_existing: bool = True,
     headers: dict[str, str] | None = None,
     cookies: Any = None,
@@ -596,6 +500,7 @@ def download_profile_pic(
             rate_limit=rate_limit, filename_template=effective_template, username=username,
             date_iso=date_iso, version=version, file_id=file_id, overwrite=overwrite,
             ledger=ledger, adopt_existing=adopt_existing, headers=headers, cookies=cookies,
+            claims=claims,
             diagnostics_dir=diagnostics_dir, skip_on_403=skip_on_403,
             consecutive_403=consecutive_403,
             stop_on_restriction=stop_on_restriction,
@@ -604,6 +509,7 @@ def download_profile_pic(
         media, dest, client=client, impersonate=impersonate, limiter=limiter,
         rate_limit=rate_limit, username=username, date_iso=date_iso, version=version,
         file_id=file_id, overwrite=overwrite, ledger=ledger,
+        claims=claims,
         adopt_existing=adopt_existing, headers=headers, cookies=cookies,
         diagnostics_dir=diagnostics_dir, skip_on_403=skip_on_403,
         consecutive_403=consecutive_403,

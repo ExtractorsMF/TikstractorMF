@@ -1,7 +1,9 @@
 import httpx
+import pytest
 import respx
 
 from tikstractormf.api import TiktokAPI
+from tikstractormf.safety import SiteRestriction
 
 
 def test_fetch_post_falls_back_on_403():
@@ -45,6 +47,131 @@ def test_fetch_post_from_page_direct_fallback():
         post = api._fetch_post_from_page("u", "999")
     assert post is not None
     assert post.id == "999"
+
+
+def test_direct_post_rejects_unrelated_rehydration_data():
+    api = TiktokAPI(cookies=None)
+    item = {
+        "id": "123",
+        "author": {"uniqueId": "u"},
+        "video": {"playAddr": "https://v16.tiktokcdn.com/video/123.mp4"},
+    }
+    import json
+
+    html = (
+        '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+        + json.dumps({"__DEFAULT_SCOPE__": {
+            "webapp.video-detail": {"itemInfo": {"itemStruct": item}}
+        }})
+        + "</script>"
+    )
+    with respx.mock:
+        respx.get("https://www.tiktok.com/@u/video/999").mock(
+            return_value=httpx.Response(200, text=html)
+        )
+        assert api.get_post("u", "999") is None
+
+
+def test_direct_post_reads_requested_id_without_listing():
+    api = TiktokAPI(cookies=None)
+    item = {
+        "id": "999",
+        "author": {"uniqueId": "u"},
+        "video": {"playAddr": "https://v16.tiktokcdn.com/video/999.mp4"},
+    }
+    import json
+
+    html = (
+        '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+        + json.dumps({"__DEFAULT_SCOPE__": {
+            "webapp.video-detail": {"itemInfo": {"itemStruct": item}}
+        }})
+        + "</script>"
+    )
+    with respx.mock:
+        page = respx.get("https://www.tiktok.com/@u/video/999").mock(
+            return_value=httpx.Response(200, text=html)
+        )
+        post = api.get_post("u", "999")
+    assert page.called
+    assert post is not None
+    assert post.id == "999"
+
+
+def test_direct_photo_uses_photo_page_and_permalink():
+    import json
+
+    api = TiktokAPI(cookies=None)
+    item = {
+        "id": "999",
+        "author": {"uniqueId": "u"},
+        "imagePost": {"images": [
+            {"imageURL": "https://p16.tiktokcdn.com/picture.jpg"}
+        ]},
+    }
+    html = (
+        '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+        + json.dumps({"__DEFAULT_SCOPE__": {
+            "webapp.video-detail": {"itemInfo": {"itemStruct": item}}
+        }})
+        + "</script>"
+    )
+    with respx.mock:
+        page = respx.get("https://www.tiktok.com/@u/photo/999").mock(
+            return_value=httpx.Response(200, text=html)
+        )
+        post = api.get_post("u", "999", kind="photo")
+    assert page.called
+    assert post is not None
+    assert post.id == "999"
+    assert post.permalink == "https://www.tiktok.com/@u/photo/999"
+
+
+def test_direct_post_keeps_identity_when_signed_media_url_changes():
+    import json
+
+    api = TiktokAPI(cookies=None)
+
+    def html_for(token):
+        item = {
+            "id": "999",
+            "author": {"uniqueId": "u"},
+            "video": {"playAddr": f"https://v16.tiktokcdn.com/video/999.mp4?token={token}"},
+        }
+        return (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+            + json.dumps({"__DEFAULT_SCOPE__": {
+                "webapp.video-detail": {"itemInfo": {"itemStruct": item}}
+            }})
+            + "</script>"
+        )
+
+    with respx.mock:
+        respx.get("https://www.tiktok.com/@u/video/999").mock(side_effect=[
+            httpx.Response(200, text=html_for("first")),
+            httpx.Response(200, text=html_for("second")),
+        ])
+        first = api.get_post("u", "999")
+        second = api.get_post("u", "999")
+    assert first is not None and second is not None
+    assert first.media[0].url != second.media[0].url
+    assert first.id == second.id == "999"
+    assert first.media[0].filename() == second.media[0].filename() == "999.mp4"
+
+
+def test_direct_post_restriction_does_not_fall_back_to_profile():
+    api = TiktokAPI(cookies=None, stop_on_restriction=True)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(429, headers={"Retry-After": "60"})
+
+    api._client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(SiteRestriction, match="Retry-After: 60"):
+        api.get_post("u", "999")
+    assert calls == ["/@u/video/999"]
+    api.close()
 
 
 def test_fetch_post_falls_back_on_empty_script():
@@ -149,6 +276,51 @@ def test_iter_posts_paginates_two_pages():
 
     assert [p.id for p in posts] == ["1", "2"]
     assert api.last_report.pages_fetched == 2
+
+
+def test_iter_posts_reports_yielded_posts_without_retaining_full_results():
+    api = TiktokAPI(cookies=None)
+    api._extract_sec_uid = lambda username: "sec123"  # type: ignore[assignment]
+    with respx.mock:
+        respx.get(url__regex=r".*creator/item_list.*").mock(
+            return_value=httpx.Response(200, json={
+                "itemList": [_item("1", 1700000000), _item("2", 1699999999)],
+                "hasMore": False,
+            })
+        )
+        respx.get(url__regex=r".*tiktok\.com/@user1/video/.*").mock(
+            return_value=httpx.Response(403)
+        )
+        posts = api.iter_posts("user1", concurrency=1)
+        first = next(posts)
+        assert first.id == "1"
+        assert api.last_report.posts == 1
+        assert api.last_report.media == 1
+        posts.close()
+
+
+def test_iter_posts_bounds_recent_raw_item_cache(monkeypatch):
+    from tikstractormf._parsing import parse_item
+
+    api = TiktokAPI(cookies=None)
+    monkeypatch.setattr(api, "_extract_sec_uid", lambda _user: "sec123")
+    items = [_item(str(i), 1700000000 - i) for i in range(300)]
+    monkeypatch.setattr(
+        api, "_request_with_rate_limit",
+        lambda *_args, **_kwargs: httpx.Response(
+            200, json={"itemList": items, "hasMore": False}
+        ),
+    )
+    monkeypatch.setattr(
+        api, "_fetch_post_from_page",
+        lambda _user, _id, item=None: parse_item(item),
+    )
+
+    posts = api.get_posts("user1", concurrency=4)
+    assert len(posts) == api.last_report.posts == 300
+    assert len(api._item_by_id) == 256
+    assert "0" not in api._item_by_id
+    assert "299" in api._item_by_id
 
 
 def test_iter_posts_has_more_field():

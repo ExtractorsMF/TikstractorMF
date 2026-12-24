@@ -9,6 +9,7 @@ Usage:
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from tikstractormf.archive import (
 )
 from tikstractormf.auth import load_cookies_dict, load_netscape_cookies
 from tikstractormf.downloader import (
+    DownloadClaims,
     DownloadOutcome,
     download_media,
     download_profile_pic,
@@ -55,6 +57,7 @@ class Tiktokscraper:
         cooldown_after_100_ms: int = 180000,
         rps: float = 2.0,
         archive: bool = False,
+        archive_root: str | Path | None = None,
         diagnostics_dir: str | Path | None = None,
         with_audio: bool = False,
         verbose: bool = False,
@@ -82,13 +85,17 @@ class Tiktokscraper:
         # Download ledger, keyed by (post_id, index) so a corrected extension or
         # a different filename template never re-downloads an existing archive.
         self.archive = archive
+        self.archive_root = Path(archive_root).expanduser().resolve() if archive_root else None
         self.diagnostics_dir = diagnostics_dir
         self.with_audio = with_audio
         self.verbose = verbose
         self.stop_on_restriction = stop_on_restriction
         self._consecutive_403: list[int] = [0]
         self._ledgers: dict[str, DownloadLedger] = {}
+        self._merged_archive_roots: set[str] = set()
         self._download_client: Any = None
+        self._claims = DownloadClaims()
+        self._state_lock = threading.RLock()
         from tikstractormf.rate_limit import BatchCooldownLimiter, RateLimitConfig
 
         self.rate_limit = rate_limit
@@ -114,6 +121,9 @@ class Tiktokscraper:
     # --- API delegada ---
     def get_profile(self, username: str) -> Profile:
         return self.api.get_profile(username)
+
+    def get_post(self, username: str, post_id: str, *, kind: str = "video") -> Post | None:
+        return self.api.get_post(username, post_id, kind=kind)
 
     def iter_posts(
         self, username: str, *, limit: int | None = None, exclude_reposts: bool = True,
@@ -155,15 +165,16 @@ class Tiktokscraper:
         ``msToken`` on the item_list response and the CDN signature is bound
         to that fresh value (gallery-dl relies on the same session).
         """
-        if self._download_client is None:
-            from tikstractormf.downloader import CDN_HEADERS, _build_download_client
+        with self._state_lock:
+            if self._download_client is None:
+                from tikstractormf.downloader import CDN_HEADERS, _build_download_client
 
-            # download_media scopes the cookie header to each CDN URL; the
-            # reusable client deliberately has no global cookie jar.
-            self._download_client = _build_download_client(
-                impersonate=self.impersonate, headers=CDN_HEADERS
-            )
-        return self._download_client
+                # download_media scopes the cookie header to each CDN URL; the
+                # reusable client deliberately has no global cookie jar.
+                self._download_client = _build_download_client(
+                    impersonate=self.impersonate, headers=CDN_HEADERS
+                )
+            return self._download_client
 
     # --- download ---
     def download(
@@ -194,6 +205,7 @@ class Tiktokscraper:
             username=username,
             date_iso=date_iso,
             ledger=self._ledger_for(dest),
+            claims=self._claims,
             adopt_existing=adopt_existing,
             cookies=cookies,
             diagnostics_dir=diag,
@@ -211,16 +223,22 @@ class Tiktokscraper:
         """
         if not self.archive:
             return None
-        key = str(Path(dest).expanduser().resolve())
-        ledger = self._ledgers.get(key)
-        if ledger is None:
-            # Carry over a pre-1.1.1 ledger before reading, so renaming the
-            # bookkeeping directory does not re-download the whole library.
-            migrate_legacy_ledger(key)
-            ledger = DownloadLedger(ledger_path_for(key))
-            ledger.load()
-            self._ledgers[key] = ledger
-        return ledger
+        with self._state_lock:
+            key = str(self.archive_root or Path(dest).expanduser().resolve())
+            ledger = self._ledgers.get(key)
+            if ledger is None:
+                # Carry over a pre-1.1.1 ledger before reading, so renaming the
+                # bookkeeping directory does not re-download the whole library.
+                migrate_legacy_ledger(key)
+                ledger = DownloadLedger(ledger_path_for(key))
+                ledger.load()
+                self._ledgers[key] = ledger
+            old_root = Path(dest).expanduser().resolve()
+            if old_root != Path(key) and str(old_root) not in self._merged_archive_roots:
+                migrate_legacy_ledger(old_root)
+                ledger.merge_from(ledger_path_for(old_root))
+                self._merged_archive_roots.add(str(old_root))
+            return ledger
 
     def download_many(
         self,
@@ -259,11 +277,21 @@ class Tiktokscraper:
                 out.append(_one(m))
             return out
 
-        from concurrent.futures import ThreadPoolExecutor
+        from collections import deque
+        from concurrent.futures import Future, ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=concurrency) as ex:
-            futures = [ex.submit(_one, m) for m in medias]
-            return [f.result() for f in futures]
+            pending: deque[tuple[int, Future[DownloadOutcome]]] = deque()
+            results: list[DownloadOutcome | None] = [None] * len(medias)
+            for index, media in enumerate(medias):
+                pending.append((index, ex.submit(_one, media)))
+                if len(pending) >= concurrency * 2:
+                    finished, future = pending.popleft()
+                    results[finished] = future.result()
+            while pending:
+                finished, future = pending.popleft()
+                results[finished] = future.result()
+            return [outcome for outcome in results if outcome is not None]
 
     def download_profile_pic(
         self, username: str, dest: str | Path, *, filename_template: str | None = None,
@@ -292,6 +320,7 @@ class Tiktokscraper:
             version=version,
             file_id=file_id,
             ledger=self._ledger_for(dest),
+            claims=self._claims,
             cookies=cookies,
             diagnostics_dir=diag,
             skip_on_403=skip_on_403,

@@ -92,6 +92,42 @@ def test_api_request_does_not_send_cookies_from_other_sites():
     assert seen["cookie"] == ("msToken=rotated; tt_chain_token=chain; sessionid=tiktok-session")
 
 
+def test_api_rotated_cookie_updates_cookiejar_without_losing_other_domains():
+    jar = _cookie_jar()
+    api = TiktokAPI(cookies=jar)
+    api._set_challenge_cookie("msToken", "fresh", ".tiktok.com", None)
+
+    assert cookie_header_for_url(jar, "https://www.tiktok.com/") == (
+        "msToken=fresh; tt_chain_token=chain; sessionid=tiktok-session"
+    )
+    assert cookie_header_for_url(jar, "https://www.instagram.com/") == (
+        "sessionid=instagram-session"
+    )
+
+
+def test_api_rotated_cookie_supports_httpx_cookies():
+    cookies = httpx.Cookies()
+    api = TiktokAPI(cookies=cookies)
+    api._set_challenge_cookie("msToken", "fresh", ".tiktok.com", None)
+
+    assert cookies.get("msToken", domain=".tiktok.com") == "fresh"
+
+
+def test_api_rotated_cookie_preserves_custom_jar_set_cookie():
+    class CustomJar:
+        def __init__(self):
+            self.saved = []
+
+        def set_cookie(self, cookie):
+            self.saved.append(cookie)
+
+    jar = CustomJar()
+    api = TiktokAPI(cookies=jar)
+    api._set_challenge_cookie("msToken", "fresh", ".tiktok.com", None)
+
+    assert [(cookie.name, cookie.value) for cookie in jar.saved] == [("msToken", "fresh")]
+
+
 def test_media_download_sends_only_tiktok_signature_tokens_to_cdn(tmp_path):
     media = Media(
         id="post1",
