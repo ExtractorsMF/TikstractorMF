@@ -140,6 +140,32 @@ class _CurlStreamResponse:
     def raise_for_status(self) -> None:
         self._resp.raise_for_status()
 
+    def read(self) -> bytes:
+        """Drain and cache the response body, matching httpx.Response.read()."""
+        if self._body is not None:
+            return self._body
+        content = getattr(self._resp, "content", None)
+        if isinstance(content, (bytes, bytearray)) and content:
+            self._body = bytes(content)
+            return self._body
+        self._body = b"".join(self.iter_bytes())
+        return self._body
+
+    @property
+    def content(self) -> bytes:
+        content = getattr(self._resp, "content", None)
+        if isinstance(content, (bytes, bytearray)) and content:
+            return bytes(content)
+        return self.read()
+
+    @property
+    def text(self) -> str:
+        raw_text = getattr(self._resp, "text", None)
+        if isinstance(raw_text, str) and raw_text:
+            return raw_text
+        encoding = getattr(self._resp, "encoding", None) or "utf-8"
+        return self.content.decode(encoding, errors="replace")
+
     def iter_bytes(self, chunk_size: int | None = None) -> Any:
         # chunk_size is intentionally dropped: curl pulls what it wants off the
         # socket and warns loudly if we pretend otherwise.

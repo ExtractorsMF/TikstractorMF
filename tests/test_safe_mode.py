@@ -46,6 +46,16 @@ def test_api_rejects_login_before_redirect():
     assert seen == ["/@user"]
 
 
+def test_503_without_retry_after_stays_generic_error():
+    # Decision D2-a: only a 503 carrying Retry-After is a site restriction.
+    check_response(httpx.Response(503))
+
+
+def test_503_with_retry_after_is_site_restriction():
+    with pytest.raises(SiteRestriction, match="HTTP Error 503"):
+        check_response(httpx.Response(503, headers={"Retry-After": "60"}), media=True)
+
+
 def test_safe_mode_disables_5xx_retries():
     calls = []
 
