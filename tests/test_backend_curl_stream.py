@@ -88,3 +88,60 @@ def test_curl_stream_media_content_type_is_not_consumed_on_200():
 
     check_response(response, media=True)
     assert raw.iter_calls == 0
+
+
+def test_curl_client_stream_maps_follow_redirects_to_allow_redirects():
+    from contextlib import contextmanager
+
+    from tikstractormf._backend import CurlClient
+
+    class _Session:
+        def __init__(self):
+            self.args = None
+            self.kwargs = None
+
+        @contextmanager
+        def stream(self, method, url, **kwargs):
+            self.args = (method, url)
+            self.kwargs = kwargs
+            yield _RawResponse(status_code=200, chunks=[b"ok"])
+
+    session = _Session()
+    client = CurlClient.__new__(CurlClient)
+    client._session = session
+
+    with client.stream(
+        "GET", "https://example.test/media.mp4",
+        headers={"X-Test": "1"}, follow_redirects=False,
+    ) as response:
+        assert response.status_code == 200
+
+    assert session.args == ("GET", "https://example.test/media.mp4")
+    assert session.kwargs["allow_redirects"] is False
+    assert "follow_redirects" not in session.kwargs
+    assert session.kwargs["headers"] == {"X-Test": "1"}
+
+
+def test_curl_client_stream_keeps_default_redirect_behavior():
+    from contextlib import contextmanager
+
+    from tikstractormf._backend import CurlClient
+
+    class _Session:
+        def __init__(self):
+            self.kwargs = None
+
+        @contextmanager
+        def stream(self, method, url, **kwargs):
+            self.kwargs = kwargs
+            yield _RawResponse(status_code=200)
+
+    session = _Session()
+    client = CurlClient.__new__(CurlClient)
+    client._session = session
+
+    with client.stream("GET", "https://example.test/media.mp4"):
+        pass
+
+    assert "allow_redirects" not in session.kwargs
+    assert "follow_redirects" not in session.kwargs

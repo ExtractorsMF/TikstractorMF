@@ -105,9 +105,10 @@ class StreamClient(Protocol):
 
     Both ``httpx.Client`` and :class:`CurlClient` satisfy it structurally,
     which is what lets ``download_media`` accept either backend. The signature
-    lists only the argument the downloader actually passes, because a protocol
+    lists only the argument the downloader always passes, because a protocol
     declaring ``**kwargs`` would require the implementation to accept arbitrary
-    keywords — which ``httpx.Client.stream`` does not.
+    keywords — which ``httpx.Client.stream`` does not. Safe mode opts into
+    ``follow_redirects=False`` only when a client's ``stream`` exposes it.
     """
 
     def stream(
@@ -248,9 +249,18 @@ class CurlClient:
         kwargs.setdefault("allow_redirects", True)
         return self._session.request(cast("HttpMethod", method), url, **kwargs)
 
-    def stream(self, method: str, url: str, **kwargs: Any) -> Any:
+    def stream(
+        self,
+        method: str,
+        url: str,
+        *,
+        follow_redirects: bool | None = None,
+        **kwargs: Any,
+    ) -> Any:
         from contextlib import contextmanager
 
+        if follow_redirects is not None:
+            kwargs["allow_redirects"] = follow_redirects
         verb = cast("HttpMethod", method)
 
         @contextmanager
