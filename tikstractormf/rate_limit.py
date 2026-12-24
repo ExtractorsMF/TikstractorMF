@@ -12,6 +12,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+from tikstractormf.safety import _parse_retry_after_value
+
 # Runtime defaults used by the CLI and Tiktokscraper facade. Kept separate from
 # RateLimitConfig/BatchCooldownLimiter constructor defaults for compatibility:
 # those classes stay usable on their own with their historical defaults.
@@ -89,6 +91,8 @@ class BatchCooldownLimiter(FixedCooldownLimiter):
     def increment(self) -> None:
         with self._lock:
             self._count += 1
+            if self.batch_size <= 0:
+                return
             # if it is a batch multiple and not the same milestone
             milestone = (self._count // self.batch_size) * self.batch_size
             if (
@@ -221,11 +225,8 @@ def backoff_sleep(
 
 
 def parse_retry_after(headers: dict) -> float | None:
-    """Extract Retry-After if present (seconds)."""
-    for k, v in headers.items():
-        if k.lower() == "retry-after":
-            try:
-                return float(str(v).split(",")[0].strip())
-            except Exception:
-                return None
+    """Extract Retry-After seconds from delay-seconds or an HTTP-date."""
+    for key, value in headers.items():
+        if str(key).lower() == "retry-after":
+            return _parse_retry_after_value(value, now=time.time())
     return None
