@@ -48,7 +48,11 @@ class Media(BaseModel):
         file_id: str | None = None,
     ) -> str:
         """Generate filename. If template is None uses simple post_id naming,
-        otherwise gallery-dl style template."""
+        otherwise gallery-dl style template.
+
+        ``prefix`` is a legacy compatibility keyword and currently has no
+        effect.
+        """
         if template:
             from tikstractormf.template import render_filename
 
@@ -110,7 +114,11 @@ class Profile(BaseModel):
 
 # Helpers portados de background.js
 def extract_post_id(permalink: str) -> str | None:
-    """Extract post_id from permalink. Replicates content.js:311 regex /post/([^/]+)."""
+    """Legacy helper: extract post_id from a permalink.
+
+    Retained as a public compatibility helper for external imports; the core
+    pipeline parses post IDs from API items instead.
+    """
     import re
 
     m = re.search(r"/post/([^/?#]+)", permalink)

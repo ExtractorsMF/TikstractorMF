@@ -56,3 +56,13 @@ def test_download_with_long_template_preserves_extension(tmp_path):
     assert outcome.status is DownloadStatus.DOWNLOADED
     assert outcome.path.name.endswith(".mp4")
     assert len(outcome.path.name) <= 100
+
+
+def test_legacy_helpers_remain_compatible():
+    media = Media(
+        id="123", post_id="123", index=1, type="image",
+        url="https://p16.tiktokcdn.com/123.jpg", ext="jpg",
+    )
+    assert media.filename(prefix="ignored") == "123.jpg"
+    assert extract_post_id("https://www.tiktok.com/@person/post/456?x=1") == "456"
+    assert extract_post_id("https://www.tiktok.com/@person") is None
