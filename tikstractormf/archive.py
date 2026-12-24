@@ -24,13 +24,17 @@ Storage
 -------
 Append-only JSONL, one object per completed download::
 
-    {"post_id": "DPxyz", "index": 1, "path": "...", "t": 1756000000}
+    {"post_id": "DPxyz", "index": 1, "path": "videos/DPxyz.mp4", "t": 1756000000}
 
 The shape mirrors scrapmf's own archive
 (``~/.config/scrapmf/archive/<site>/<account>.jsonl``), so the two can be
 unified later. The file lives inside the media directory
 (``<dest>/.archive/dedup.jsonl``) so that moving the library moves the record
 along with it.
+Paths recorded by current versions are relative to the ledger's root, so
+moving the whole directory does not invalidate them. Older absolute paths
+are still read. ScrapMF may inject records with only ``post_id`` and ``index``;
+these are claims to verify on disk, not evidence that a file still exists.
 
 The ledger is opt-in: pass ``--archive`` (or ``archive=True``) to enable it.
 Without it nothing is written and no directory is created, so a plain download
@@ -43,6 +47,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -112,6 +117,37 @@ def migrate_legacy_ledger(dest: str | Path) -> bool:
     return True
 
 
+def merge_template_ledger(source: str | Path, target: str | Path) -> None:
+    """Carry an older template-scoped ledger into the destination-root ledger.
+
+    ScrapMF injects and drains the ledger at the CLI's --dest, whereas older
+    plugin versions stored it under the rendered --directory-template. Keep
+    the old file intact; copying its lines makes an upgrade non-destructive.
+    """
+    source_path, target_path = Path(source), Path(target)
+    if source_path == target_path or source_path.is_symlink() or not source_path.is_file():
+        return
+    if target_path.is_symlink():
+        return
+    try:
+        existing = (
+            set(target_path.read_text(encoding="utf-8").splitlines())
+            if target_path.is_file() else set()
+        )
+        extra = [
+            line for line in source_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and line not in existing
+        ]
+        if extra:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with target_path.open("a", encoding="utf-8") as fh:
+                fh.write("\n".join(extra) + "\n")
+            os.chmod(target_path, 0o600)
+    except OSError:
+        # The archive is optional; the normal filename check remains available.
+        pass
+
+
 class DownloadLedger:
     """Append-only set of ``(post_id, index)`` pairs already on disk.
 
@@ -122,74 +158,99 @@ class DownloadLedger:
 
     def __init__(self, path: str | Path | None) -> None:
         self.path = Path(path) if path is not None else None
+        self._lock = threading.RLock()
         # Key is (post_id, index, version). ``version`` defaults to "" so that
-        # legacy entries (written before versioning existed) keep loading and
-        # matching as the "unversioned" case. The value is the recorded path (if
-        # any), so a SKIPPED download can report where the file actually lives.
-        self._keys: dict[tuple[str, int, str], Path] = {}
+        # legacy entries keep loading. An injected key may have no path.
+        self._keys: dict[tuple[str, int, str], Path | None] = {}
+
+    @property
+    def root(self) -> Path | None:
+        return self.path.parent.parent if self.path is not None else None
 
     # ── reading ─────────────────────────────────────────────────────────────
 
     def load(self) -> None:
         """Read the ledger into memory. Missing/corrupt lines are skipped."""
-        self._keys = {}
-        if self.path is None or not self.path.exists():
-            return
-        with self.path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                    key = _entry_key(entry)
-                except Exception:
-                    continue  # a torn or hand-edited line must not break a scrape
-                if key is not None:
-                    path_str = ""
-                    if isinstance(entry, dict):
-                        path_str = str(entry.get("path", "") or "")
-                    self._keys[key] = Path(path_str) if path_str else Path()
+        with self._lock:
+            self._keys = {}
+            if self.path is None or not self.path.exists():
+                return
+            with self.path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        key = _entry_key(entry)
+                    except Exception:
+                        continue  # a torn or hand-edited line must not break a scrape
+                    if key is not None:
+                        path_str = ""
+                        if isinstance(entry, dict):
+                            path_str = str(entry.get("path", "") or "")
+                        self._keys[key] = Path(path_str) if path_str and path_str != "." else None
 
     def has(self, post_id: str, index: int, version: str = "") -> bool:
-        return (post_id, index, version) in self._keys
+        with self._lock:
+            return (post_id, index, version) in self._keys
 
     def path_for(self, post_id: str, index: int, version: str = "") -> Path | None:
         """Return the recorded path for an entry, if any."""
-        p = self._keys.get((post_id, index, version))
-        if p is None or str(p) == "":
-            return None
-        return p
+        with self._lock:
+            p = self._keys.get((post_id, index, version))
+            if p is None:
+                return None
+            if not p.is_absolute() and self.root is not None:
+                return self.root / p
+            return p
 
     def __len__(self) -> int:
-        return len(self._keys)
+        with self._lock:
+            return len(self._keys)
+
+    def merge_from(self, source: str | Path) -> None:
+        """Import an older template ledger without racing this ledger's writers."""
+        if self.path is None:
+            return
+        with self._lock:
+            merge_template_ledger(source, self.path)
+            self.load()
 
     # ── writing ─────────────────────────────────────────────────────────────
 
     def record(self, post_id: str, index: int, path: str | Path, version: str = "") -> None:
-        """Mark ``(post_id, index, version)`` as present on disk."""
+        """Record a completed file, including repairs to an injected/stale key."""
         if self.path is None:
             return
-        key = (post_id, index, version)
-        if key in self._keys:
-            return
-        self._keys[key] = Path(path)
-        entry = {
-            "post_id": post_id,
-            "index": index,
-            "version": version,
-            "path": str(path),
-            "t": int(time.time()),
-        }
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            os.chmod(self.path, 0o600)
-        except OSError:
-            # An unwritable ledger must never abort a download: worst case the
-            # filename check keeps deduping as it always did.
-            pass
+        with self._lock:
+            key = (post_id, index, version)
+            new_path = Path(path).expanduser().resolve()
+            stored_path = new_path
+            if self.root is not None:
+                try:
+                    stored_path = new_path.relative_to(self.root.resolve())
+                except ValueError:
+                    pass  # an explicitly absolute directory template may be outside --dest
+            if key in self._keys and self.path_for(post_id, index, version) == new_path:
+                return
+            entry = {
+                "post_id": post_id,
+                "index": index,
+                "version": version,
+                "path": str(stored_path),
+                "t": int(time.time()),
+            }
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                os.chmod(self.path, 0o600)
+                self._keys[key] = stored_path
+            except OSError:
+                # An unwritable ledger must never abort a download: worst case
+                # the filename check keeps deduping as it always did.
+                pass
 
 
 def _entry_key(entry: Any) -> tuple[str, int, str] | None:
@@ -258,6 +319,8 @@ def find_existing_for_post(dest: str | Path, post_id: str, index: int = 1) -> Pa
     plain: Path | None = None
     for candidate in sorted(_cached_dir_listing(directory)):
         name = candidate.name
+        if name.endswith(".part"):
+            continue
         position = name.find(post_id)
         if position == -1:
             continue

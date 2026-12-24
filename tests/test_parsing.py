@@ -1,4 +1,12 @@
-from tikstractormf._parsing import parse_item
+import pytest
+
+from tikstractormf._parsing import (
+    _guess_ext,
+    _image_urls,
+    parse_item,
+    parse_profile_html,
+    parse_story_item,
+)
 
 
 def _video_item():
@@ -122,3 +130,115 @@ def test_parse_photo_nested_url_list():
 def test_parse_invalid():
     assert parse_item({}) is None
     assert parse_item({"id": "x"}) is None
+
+
+@pytest.mark.parametrize("parser", [parse_item, parse_story_item])
+def test_display_image_nested_list_keeps_entire_carousel(parser):
+    item = {
+        "id": "9876543210",
+        "author": {"uniqueId": "user2"},
+        "imagePost": {"images": [
+            {"imageURL": "https://p16.tiktokcdn.com/first.jpg"},
+            {"displayImage": {"urlList": [
+                "https://p16.tiktokcdn.com/second.webp",
+                "https://p16.tiktokcdn.com/second-alt.webp",
+            ]}},
+            {"image": {"imageURL": {"UrlList": [
+                "https://p16.tiktokcdn.com/third.png",
+            ]}}},
+        ]},
+    }
+    post = parser(item)
+    assert post is not None
+    assert [m.index for m in post.media] == [1, 2, 3]
+    assert [m.id for m in post.media] == [
+        "9876543210_1", "9876543210_2", "9876543210_3"
+    ]
+    assert [m.ext for m in post.media] == ["jpg", "webp", "png"]
+    assert post.media[1].fallback_urls == [
+        "https://p16.tiktokcdn.com/second-alt.webp"
+    ]
+    assert all(m.story == (parser is parse_story_item) for m in post.media)
+
+
+@pytest.mark.parametrize("parser", [parse_item, parse_story_item])
+def test_malformed_carousel_image_does_not_drop_other_images_or_reindex(parser):
+    item = {
+        "id": "9876543210",
+        "imagePost": {"images": [
+            {"displayImage": {"urlList": [{"invalid": "not a URL"}]}},
+            {"imageURL": "https://p16.tiktokcdn.com/second.jpg"},
+        ]},
+    }
+    post = parser(item)
+    assert post is not None
+    assert len(post.media) == 1
+    assert post.media[0].index == 2
+    assert post.media[0].id == "9876543210_2"
+
+
+@pytest.mark.parametrize("parser", [parse_item, parse_story_item])
+def test_photo_audio_keeps_m4a_extension(parser):
+    item = {
+        "id": "9876543210",
+        "imagePost": {"images": [
+            {"imageURL": "https://p16.tiktokcdn.com/photo.jpg"}
+        ]},
+        "music": {"playUrl": "https://v16.tiktokcdn.com/song.m4a?token=test"},
+    }
+    post = parser(item, extract_audio=True)
+    assert post is not None
+    audio = next(m for m in post.media if m.type == "audio")
+    assert audio.index == 2
+    assert audio.ext == "m4a"
+    assert audio.filename() == "9876543210_audio.m4a"
+
+
+@pytest.mark.parametrize("url,hint,expected", [
+    ("https://cdn.example.org/audio.m4a", None, "m4a"),
+    ("https://cdn.example.org/audio", "audio/mp4", "m4a"),
+    ("https://cdn.example.org/audio?mime_type=audio%2Fmpeg", None, "mp3"),
+    ("https://cdn.example.org/audio?format=aac", None, "aac"),
+])
+def test_audio_extension_detection(url, hint, expected):
+    assert _guess_ext(url, hint) == expected
+
+
+def test_legacy_parsing_imports_still_reference_focused_modules():
+    from tikstractormf._internal.parsing import media as _media_parsing
+    from tikstractormf._internal.parsing import post as _post_parsing
+    from tikstractormf._internal.parsing import profile as _profile_parsing
+    from tikstractormf._internal.parsing import story as _story_parsing
+
+    assert _guess_ext is _media_parsing._guess_ext
+    assert _image_urls is _media_parsing._image_urls
+    assert parse_item is _post_parsing.parse_item
+    assert parse_profile_html is _profile_parsing.parse_profile_html
+    assert parse_story_item is _story_parsing.parse_story_item
+
+
+def test_image_url_priority_and_duplicate_fallbacks():
+    primary, fallbacks = _image_urls({
+        "imageURL": {"urlList": ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"]},
+        "displayImage": {"UrlList": ["https://cdn.example/a.jpg", "https://cdn.example/c.jpg"]},
+        "image": {"url": "https://cdn.example/d.jpg"},
+    })
+    assert primary == "https://cdn.example/a.jpg"
+    assert fallbacks == [
+        "https://cdn.example/b.jpg",
+        "https://cdn.example/c.jpg",
+        "https://cdn.example/d.jpg",
+    ]
+
+
+@pytest.mark.parametrize("html, expected", [
+    (
+        r'{"avatarLarger":"https:\/\/cdn.example\/large.webp?x=1\u0026y=2",'
+        r'"avatarMedium":"https:\/\/cdn.example\/medium.jpg"}',
+        "https://cdn.example/large.webp?x=1&y=2",
+    ),
+    ('{"avatarMedium":"https://cdn.example/medium.jpg"}', "https://cdn.example/medium.jpg"),
+    ("<html>no avatar</html>", None),
+])
+def test_profile_avatar_precedence_and_escaping(html, expected):
+    assert parse_profile_html(html) == expected

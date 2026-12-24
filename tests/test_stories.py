@@ -52,3 +52,17 @@ def test_iter_stories_paginates():
 
     assert len(stories) == 1
     assert stories[0].id == "7703815281314942216"
+
+
+def test_iter_stories_counts_streamed_items_and_skips_page_duplicates(monkeypatch):
+    api = TiktokAPI(cookies=None)
+    monkeypatch.setattr(api, "_extract_author_id", lambda _user: "123456789")
+    monkeypatch.setattr(
+        api, "_request_with_rate_limit",
+        lambda *_args, **_kwargs: httpx.Response(
+            200, json={"itemList": [_story_item(), _story_item()], "HasMoreAfter": False}
+        ),
+    )
+    assert [story.id for story in api.iter_stories("example")] == ["7703815281314942216"]
+    assert api.last_report.stories == 1
+    assert api.last_report.story_media == 1
