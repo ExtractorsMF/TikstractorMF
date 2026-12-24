@@ -113,7 +113,7 @@ class ApiRateLimiter:
     """Paced limiter for GraphQL requests, with adaptive back-pressure.
 
     Base pacing is a plain interval (``rps=0.5`` -> one request every 2s), which
-    is deliberately slow because Meta answers a burst with 429s and, eventually,
+    is deliberately slow because TikTok answers a burst with 429s and, eventually,
     with a WAF block.
 
     On top of that the limiter reacts to what the server actually says:

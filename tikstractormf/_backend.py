@@ -1,20 +1,21 @@
-"""Shared helpers for talking to Meta's servers through two HTTP backends.
+"""Shared helpers for talking to TikTok through two HTTP backends.
 
 Two independent backends are supported:
 
-* **httpx** — the default. No browser TLS impersonation.
-* **curl_cffi** — opted into with ``--impersonate chrome``. Meta's WAF inspects
-  the JA3/JA4 TLS fingerprint and the HTTP/2 SETTINGS frame, which httpx cannot
-  fake; curl_cffi impersonates a real Chrome byte-for-byte, the same mechanism
-  ``yt-dlp --impersonate`` uses.
+* **curl_cffi** — used whenever ``impersonate`` is set (the CLI defaults to
+  ``chrome``). TikTok's WAF inspects the JA3/JA4 TLS fingerprint and the HTTP/2
+  SETTINGS frame, which httpx cannot fake; curl_cffi impersonates a real Chrome
+  byte-for-byte, the same mechanism ``yt-dlp --impersonate`` uses.
+* **httpx** — used when ``impersonate`` is disabled (``None``). No browser TLS
+  impersonation.
 
 Everything else (rate limiting, retries, streaming, the GraphQL client and the
 media downloader) is written against the tiny surface both libraries share, so
-the httpx path stays byte-identical and curl_cffi is just an opt-in branch.
+the HTTP behavior stays consistent across backends.
 
-Also holds the cookie converter used by the three Playwright call sites, which
-used to duplicate it three times (and all three dropped the leading dot, which
-made every auth cookie host-only).
+Also holds the cookie converter used by the Playwright call sites
+(``scripts/research_tiktok.py``), which used to duplicate it and drop the
+leading dot (which made every auth cookie host-only).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ def is_retryable_status(status: int) -> bool:
     """True for statuses worth retrying: 429 (rate limited) and any 5xx.
 
     Every other 4xx is permanent and must surface immediately. A 403 from
-    Meta's WAF will not fix itself, so retrying it only burns the full
+    TikTok's WAF will not fix itself, so retrying it only burns the full
     exponential backoff (~60s) before reporting the very same error.
     """
     return status == 429 or status >= 500
@@ -120,14 +121,17 @@ class _CurlStreamResponse:
     """Presents a curl_cffi streamed response through the httpx surface.
 
     Only one method actually differs: curl_cffi names it ``iter_content``
-    while httpx calls it ``iter_bytes``. Everything else (``status_code``,
-    ``raise_for_status``) already matches.
+    while httpx calls it ``iter_bytes``. ``read`` and ``text`` are provided
+    explicitly because the downloader and safe-mode checks use them to inspect
+    error/challenge bodies before raising; curl streams do not populate
+    ``content`` until consumed.
     """
 
-    __slots__ = ("_resp",)
+    __slots__ = ("_resp", "_body")
 
     def __init__(self, resp: Any) -> None:
         self._resp = resp
+        self._body: bytes | None = None
 
     @property
     def status_code(self) -> int:
@@ -287,8 +291,8 @@ def to_playwright_cookies(jar: Any) -> list[dict[str, Any]]:
     browser left logged out. Verified: with ``.tiktok.com`` the cookie arrives,
     with ``tiktok.com`` no ``Cookie`` header is sent at all.
 
-    Shared by ``TiktokAPI`` (profile pic + post scraping) and ``scripts/sniff.py``
-    so the three former copies of this conversion cannot drift apart again.
+    Shared by ``TiktokAPI`` and ``scripts/research_tiktok.py`` so the former
+    copies of this conversion cannot drift apart again.
     """
     out: list[dict[str, Any]] = []
     for cookie in jar or ():

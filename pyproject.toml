@@ -69,7 +69,6 @@ ignore = []
 [tool.ruff.lint.per-file-ignores]
 # B008 is the idiomatic Typer pattern (function-call in defaults)
 "tikstractormf/cli.py" = ["B008"]
-"scripts/sniff.py" = ["B008"]
 
 [tool.mypy]
 python_version = "3.10"
