@@ -534,6 +534,7 @@ def download_profile_pic(
         if not candidate or len(candidate) > 60:
             candidate = version or ""
         file_id = candidate
+    media.file_id = file_id or ""
     # Force a unique default name per avatar (gallery-dl style: {user}_{file_id}).
     effective_template = filename_template
     if not effective_template and file_id:

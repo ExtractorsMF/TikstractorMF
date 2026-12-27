@@ -29,6 +29,10 @@ class Media(BaseModel):
     story: bool = Field(default=False, description="True when media belongs to a story")
     width: int | None = None
     height: int | None = None
+    file_id: str = Field(
+        default="",
+        description="Platform/file identifier when available (e.g. profile pic CDN id)",
+    )
 
     @field_validator("ext")
     @classmethod
@@ -56,10 +60,11 @@ class Media(BaseModel):
         if template:
             from tikstractormf.template import render_filename
 
+            resolved_file_id = file_id or self.file_id or ""
             return render_filename(
                 template,
                 post_id=self.post_id,
-                media_id=self.id,
+                media_id=resolved_file_id or self.id,
                 username=username or self.post_id,
                 category=category,
                 subcategory=subcategory,
@@ -67,10 +72,14 @@ class Media(BaseModel):
                 num=self.index,
                 date_iso=date_iso,
                 version=version or "",
-                file_id=file_id or "",
+                file_id=resolved_file_id,
             )
-        # For profile pics, id is already username_profile
+        # For profile pics, prefer a real file/media id when available.
         if self.post_id.endswith("_profile"):
+            resolved_file_id = file_id or self.file_id or ""
+            user = username or self.post_id.removesuffix("_profile")
+            if resolved_file_id and user:
+                return f"{sanitize_filename(user)}_{sanitize_filename(resolved_file_id)}.{self.ext}"
             return f"{self.id}.{self.ext}"
         # Detect carousel by id != post_id
         if self.id != self.post_id:
