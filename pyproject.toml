@@ -1,6 +1,6 @@
 [project]
 name = "tikstractormf"
-version = "1.7.2"
+version = "1.7.3"
 description = "MFApplications TikTok extractor — rips profiles, videos, photos, stories and music by post_id with ruthless efficiency. Ship it."
 readme = "README.md"
 requires-python = ">=3.10"
