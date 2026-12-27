@@ -1,28 +1,30 @@
 # tikstractormf
 
-TikTok media downloader — Python library + CLI with gallery-dl/yt-dlp compatible cookies.
+Hola, soy Sbtn, CEO y fundador de MFApplications. TikTok has the media. You want the media. **tikstractormf** is the MFApplications extractor for TikTok — a Python library and CLI that pulls profiles, videos, photo carousels, stories, audio, and profile pics with stable `post_id` naming. Fast. Repeatable. No hand-wringing.
 
-## Stack and dependencies
+Part of the **ExtractorsMF / ScrapMF** family. Same family rules, same MFApplications efficiency.
 
-Python ≥ 3.10.
+## What it pulls (TikTok edition)
 
-Core dependencies (`pyproject.toml`): `httpx[http2]`, `pydantic`, `typer`, `rich`,
-`curl_cffi` (TLS impersonation for `--impersonate`) and `browser-cookie3`
-(`--cookies-from-browser`).
+- Videos and photo carousels from a profile.
+- Stories (`--stories-only` / `--include stories`).
+- Audio extracted from photo posts and stories (`--with-audio`; `--audio-only` to keep audio only).
+- Profile picture (`--profile-pic-only` / `--include profile`).
+- A single post by URL/ID, or a full profile with a limit (`--limit`).
 
-Optional extras:
+## What you need
 
-- `browser`: adds Playwright. It is only used by `scripts/research_tiktok.py` and
-  the Docker `full` image; the core library and CLI download paths do not use
-  Playwright.
-- `antibot`: kept as an empty compatibility alias for existing install commands.
+- Python >= 3.10.
+- Core deps: `httpx[http2]`, `pydantic`, `typer`, `rich`, `curl_cffi` (TLS impersonation), `browser-cookie3` (browser cookie import).
+- Optional extra:
+  - `browser`: Playwright (only for `scripts/research_tiktok.py`; the normal CLI/lib flow does **not** need it).
 
 ## Install
 
 ```bash
-uv pip install -e ".[dev]"          # development checkout
-pip install tikstractormf           # core library + CLI
-pip install 'tikstractormf[browser]'  # optional Playwright research helper
+uv pip install -e ".[dev]"              # development checkout
+pip install tikstractormf               # library + CLI
+pip install 'tikstractormf[browser]'    # optional Playwright research helper
 ```
 
 ## Quickstart
@@ -54,102 +56,139 @@ tikstractormf --cookies cookies.txt --dest ./dl @user --stories-only
 tikstractormf --version
 ```
 
-## Behavior notes
+## Options that actually matter
 
-- **Rate limits:** defaults are `--cooldown 8000` (ms between downloads),
-  `--batch-cooldown 180000` (ms after every 50 downloads) and `--rps 2.0` for the
-  `item_list` API. `--no-rate-limit` disables them.
-- **Audio:** `--with-audio` includes extracted audio from photo posts and stories.
-  Without it, audio media is filtered out for both. `--audio-only` implies
-  `--with-audio` and keeps only audio.
-- **403 diagnostics:** written only when `--diagnostics-dir` is explicitly passed;
-  no `.diagnostics` directory is created in `--dest` by default.
-- **Safe orchestration:** `--stop-on-restriction` is intended for schedulers. It
-  disables internal API/CDN retries, alternate CDN URLs, automatic refresh after
-  403, and queued parallel requests. HTTP 401/403/429, HTTP 503 carrying a
-  `Retry-After` header, and detected account challenges stop the run with a
-  nonzero exit. In safe mode API redirects are not followed automatically; login
-  and challenge redirects stop the run. `Retry-After` is reported in seconds when
-  available. A 503 without `Retry-After` remains a generic error.
-- **Archive:** the download ledger is opt-in via `--archive`, keyed by
-  `(post_id, index)`, and lets re-runs skip already recorded media.
-- **Templates:** `--filename-template` supports `{post_id}`, `{media_id}`,
-  `{username}`, `{category}`, `{subcategory}`, `{extension}`, `{date:%Y-%m-%d}`,
-  `{num:02d}`, `{version}` and `{file_id}`. `--directory-template` supports
-  `{username}`, `{user}`, `{category}`, `{subcategory}`, `{scrapmf_root}` (and the
-  legacy `{scarpmf_root}`).
-- **Output contract (ScrapMF plugin):** stdout is one line per downloaded or
-  reported file; diagnostics and summaries go to stderr; `--get-urls` prints media
-  URLs directly.
+### Target and authentication
 
-## Modules
+| Option | Description | Default |
+|---|---|---|
+| `target` | Username (`@user`) or a TikTok profile/post URL. | (required) |
+| `--cookies`, `-c` | Netscape `cookies.txt` file. | — |
+| `--cookies-from-browser` | Read cookies from a local browser DB: `brave`, `chrome`, or `firefox`. | — |
+| `--impersonate` | TLS impersonation target via `curl_cffi` (TikTok blocks generic TLS). Empty value disables it. | `chrome` |
 
-| Module | Responsibility |
-|---|---|
-| `client.py` | Public `Tiktokscraper` facade, wiring and refresh helper |
-| `api.py` | Profile resolution, `item_list` walk and post rehydration |
-| `_backend.py` | curl_cffi/httpx backends and Playwright cookie conversion |
-| `auth.py` | Netscape/browser cookie loading and headers |
-| `models.py` | `Post`/`Media`/`Profile` models and filename sanitizing |
-| `template.py` | Filename/directory template rendering |
-| `rate_limit.py` | Cooldowns, pacing and backoff |
-| `archive.py` | Download ledger and adoption lookup |
-| `downloader.py` | CDN download, retries and atomic publication |
-| `cli.py` | Typer CLI entry point |
+```bash
+tikstractormf --cookies cookies.txt --dest ./dl @user
+tikstractormf --cookies-from-browser brave --dest ./dl @user
+tikstractormf --cookies cookies.txt --impersonate "" --dest ./dl @user
+```
+
+> Cookies are secrets. Don't commit them. Don't bake them into images. That's not "moving fast", that's asking for trouble.
+
+### What to download
+
+| Option | Description | Default |
+|---|---|---|
+| `--limit`, `-l` | Maximum number of posts to process. | all |
+| `--include`, `-i` | Content types to include (repeatable): `posts`, `stories`, `profile`. | based on flags |
+| `--exclude` | Content types to exclude: `posts`, `stories`, `profile`. | — |
+| `--stories-only` | Download stories only. | off |
+| `--photos-only` | Download photos only. | off |
+| `--videos-only` | Download videos only. | off |
+| `--audio-only` | Download audio only (implies `--with-audio`). | off |
+| `--with-audio` | Include audio extracted from photo posts and stories. | off |
+| `--profile-pic-only` | Download the profile picture only. | off |
+
+```bash
+tikstractormf --cookies cookies.txt --dest ./dl @user --limit 50
+tikstractormf --cookies cookies.txt --dest ./dl @user --include posts --include profile
+tikstractormf --cookies cookies.txt --dest ./dl @user --stories-only --with-audio
+tikstractormf --cookies cookies.txt --dest ./dl @user --profile-pic-only
+```
+
+> When `--include` is passed, it takes precedence over `--stories-only` / `--profile-pic-only`.
+
+### Output and naming
+
+| Option | Description | Default |
+|---|---|---|
+| `--dest`, `-d` | Output directory. | `./dl` |
+| `--get-urls` | Print media URLs instead of downloading (dry run). | off |
+| `--filename-template` | Filename template. Variables: `{post_id}`, `{media_id}`, `{username}`, `{category}`, `{subcategory}`, `{extension}`, `{date:%Y-%m-%d}`, `{num:02d}`, `{version}`, `{file_id}`. | `post_id` naming |
+| `--directory-template` | Directory template. Variables: `{username}`, `{user}`, `{category}`, `{subcategory}`, `{scrapmf_root}` (legacy `{scarpmf_root}` also works). | `--dest` |
+| `--archive` | Keep a download ledger at `<dest>/.archive` keyed by `(post_id, index)` so reruns skip already recorded media. | off |
+| `--overwrite` | Overwrite existing files. | off |
+| `--no-adopt-existing` | Do not adopt files already on disk under an older name. | off |
+
+```bash
+tikstractormf --cookies cookies.txt --dest ./dl @user --get-urls
+tikstractormf --cookies cookies.txt --dest ./dl @user --archive
+tikstractormf --cookies cookies.txt --dest ./dl @user \
+  --directory-template "{scrapmf_root}/{category}/{username}/{subcategory}" \
+  --filename-template "{date:%Y-%m-%d}_{post_id}_{num:02d}.{extension}"
+```
+
+### Limits, retries and safety
+
+| Option | Description | Default |
+|---|---|---|
+| `--cooldown` | Wait between downloads (ms). | `1500` |
+| `--batch-cooldown` | Extra wait after every 50 downloads (ms). | `180000` |
+| `--rps` | Requests per second for API/listing. | `0.2` |
+| `--concurrency` | Parallel post fetches. | `4` |
+| `--download-concurrency` | Parallel downloads. | `1` |
+| `--no-rate-limit` | Disable rate limits. Not recommended. | off |
+| `--stop-on-restriction` | Fail closed on site restrictions; no retries/parallel bypass. | off |
+| `--skip-on-403` | Skip media that returns 403 instead of retrying. | off |
+| `--retry-failed` | Comma-separated media IDs to retry. | — |
+| `--diagnostics-dir` | Directory to save 403 diagnostics. | — |
+| `--verbose`, `-v` | Show progress messages. | off |
+
+## Output contract (ScrapMF-friendly)
+
+- **stdout**: one line per downloaded file or URL. Clean. Machine-readable.
+- **stderr**: progress, warnings, and the final `summary — ...` line.
+- **`--get-urls`**: dry run, prints URLs only (no downloads).
+- **`--stop-on-restriction`**: restriction/challenge means stop hard, exit code 1.
+
+## How NOT to use this (don't be that developer)
+
+- **Don't drop the unique ID from filenames.** The default uses `post_id` for a reason. If your custom `--filename-template` removes `{post_id}` / `{media_id}` (for example `{username}.{extension}`), you are asking for collisions, overwrites, and chaos.
+- **Don't expect `--archive` to save a bad naming scheme.** Archive dedupes by stable media identity, but your filename template still needs to make sense.
+- **Don't use `--no-rate-limit` on big runs.** That's not "faster", that's how you get blocked.
+- **Don't ignore `--stop-on-restriction` in unattended jobs.** If you need fail-closed behavior, turn it on.
+- **Don't commit cookies.** Not in git, not in Docker images, not in logs. Secrets are secrets.
+- **Don't confuse `--get-urls` with download mode.** It's a dry run. It prints URLs. It does not magically save files.
 
 ## Docker
 
-Published to GitHub Container Registry (GHCR) on every push to `main`:
+One image. No nonsense.
 
-```bash
-# slim: core library + CLI
-docker pull ghcr.io/extractorsmf/tikstractormf:slim
-
-# full: slim plus Playwright/Chromium for scripts/research_tiktok.py and
-# compatibility/research workflows; core CLI paths do not require Playwright
-docker pull ghcr.io/extractorsmf/tikstractormf:full   # also tagged :latest
-```
-
-Run (mount cookies and destination as volumes; never bake secrets into the image):
+- Image: `ghcr.io/extractorsmf/tikstractormf:latest` (Alpine, lightweight)
+- Includes the normal Tikstractor flow (HTTP/curl_cffi/browser-cookie3). No Playwright/Chromium needed for normal scraping.
 
 ```bash
 docker run --rm \
-  -v $(pwd)/cookies.txt:/cookies.txt:ro \
-  -v $(pwd)/dl:/dl \
-  ghcr.io/extractorsmf/tikstractormf:full \
-  --cookies /cookies.txt --dest /dl @user
+  -v "$PWD/cookies.txt:/cookies.txt:ro" \
+  -v "$PWD/dl:/dl" \
+  ghcr.io/extractorsmf/tikstractormf:latest \
+  --cookies /cookies.txt --dest /dl @usuario
 ```
 
-The `full` image also includes `scripts/research_tiktok.py`; run it by overriding
-the entrypoint (the helper writes `docs/research/tiktok_evidence.json` by default):
-
-```bash
-docker run --rm --entrypoint python \
-  -v $(pwd)/cookies.txt:/cookies.txt:ro \
-  -v $(pwd)/research:/app/docs/research \
-  ghcr.io/extractorsmf/tikstractormf:full \
-  scripts/research_tiktok.py --cookies /cookies.txt --url https://www.tiktok.com/@user
-```
-
-- `TIKTOK_USE_SANDBOX=1` is set in the `full` image so Playwright works unprivileged.
-- Multi-arch: `linux/amd64`, `linux/arm64`.
+> In containers, mount a `cookies.txt` file. `--cookies-from-browser` usually won't work inside a container because your browser lives on the host.
 
 ## Development
 
 ```bash
-uv run --frozen pytest -q
-uv run --frozen ruff check .
-uv run --frozen mypy tikstractormf scripts
+uv run --extra dev pytest -q
+uv run --extra dev ruff check .
+uv run --extra dev mypy tikstractormf scripts
 ```
 
-CI runs the test suite, ruff and mypy. See `tests/` for behavioral/contract
-coverage. The repository has no separate documentation tree; this README, the CLI
-help and the tests are the reference.
+## License
 
-## Key constraints
+GPL-3.0-only. Ship fast. Keep it efficient.
 
-- Ledger is opt-in (`--archive`); keyed by `(post_id, index)`.
-- Browser fallback runs anonymously unless cookies are supplied.
-- GraphQL `doc_id` is discovered, not hardcoded.
-- stdout = one line per downloaded file; diagnostics on stderr.
-- Do not commit secrets or personal identities.
+---
+
+Created by **mfapplications** ([@sbtn_mf](https://www.instagram.com/sbtn_mf)).
+
+## Support
+
+If you find tikstractormf useful, you can support its development:
+
+[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/mfapplications)
+
+- Ko-fi: https://ko-fi.com/mfapplications
+
+Development isn't about why. It's about why not. Now go archive something.

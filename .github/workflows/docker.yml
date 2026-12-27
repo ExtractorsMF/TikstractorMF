@@ -12,12 +12,8 @@ permissions:
 
 jobs:
   build:
-    name: Build & push (${{ matrix.variant }})
+    name: Build & push
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [slim, full]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,25 +37,20 @@ jobs:
         with:
           images: ghcr.io/extractorsmf/tikstractormf
           tags: |
-            type=raw,value=${{ matrix.variant }}
-            type=raw,value=latest,enable=${{ matrix.variant == 'full' }}
-            type=semver,pattern={{version}},enable=${{ matrix.variant == 'full' }}
-            type=sha,prefix=sha-,enable=${{ matrix.variant == 'full' }}
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          target: ${{ matrix.variant }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VARIANT=${{ matrix.variant }}
 
-      - name: Smoke test (slim)
-        if: matrix.variant == 'slim'
+      - name: Smoke test
         run: |
-          docker run --rm ghcr.io/extractorsmf/tikstractormf:slim --version
+          docker run --rm ghcr.io/extractorsmf/tikstractormf:latest --version

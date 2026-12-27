@@ -1,7 +1,7 @@
 [project]
 name = "tikstractormf"
-version = "1.6.2"
-description = "TikTok scraper and downloader — Python library and CLI for profiles, videos, photos, stories and music (gallery-dl compatible)"
+version = "1.7.2"
+description = "MFApplications TikTok extractor — rips profiles, videos, photos, stories and music by post_id with ruthless efficiency. Ship it."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-only" }
@@ -24,10 +24,10 @@ keywords = [
   "media-downloader",
   "cli",
   "python",
-  "gallery-dl",
-  "yt-dlp",
   "cookies",
   "scrapmf",
+  "mfapplications",
+  "extractorsmf",
 ]
 classifiers = [
   "Environment :: Console",

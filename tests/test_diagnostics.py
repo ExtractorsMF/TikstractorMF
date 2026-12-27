@@ -8,8 +8,8 @@ import stat
 import httpx
 import pytest
 
-from tikstractormf._internal.downloads import diagnostics as diagnostics_module
-from tikstractormf._internal.downloads.diagnostics import _save_403_diagnostic
+from tikstractormf._internal.download import diagnostics as diagnostics_module
+from tikstractormf._internal.download.diagnostics import _save_403_diagnostic
 from tikstractormf.models import Media
 
 
