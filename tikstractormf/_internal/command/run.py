@@ -13,7 +13,8 @@ from urllib.parse import parse_qs, urlparse
 import typer
 
 from tikstractormf._internal.command.output import _count, _report_scrape, console, err_console
-from tikstractormf.api import ScrapeReport
+from tikstractormf._internal.command.paths import resolve_dest
+from tikstractormf._internal.scraping.reports import ScrapeReport
 from tikstractormf.downloader import DownloadStatus, _is_forbidden
 
 
@@ -83,28 +84,13 @@ def _execute_scrape(
         stop_on_restriction=stop_on_restriction,
     )
     adopt_existing = not no_adopt_existing
-    final_dest = dest
-    if directory_template:
-        from tikstractormf.template import render_directory
-
-        subcat = "profile" if profile_pic_only else "posts"
-        rendered = render_directory(
-            directory_template, username=username, category="tiktok", subcategory=subcat
-        )
-        if rendered.startswith("/"):
-            final_dest = Path(rendered)
-        else:
-            final_dest = dest / rendered if rendered else dest
-        if not rendered.startswith("/"):
-            root_dir = dest.expanduser().resolve()
-            if not final_dest.resolve().is_relative_to(root_dir):
-                err_console.print(
-                    f"[red]--directory-template resolves outside --dest: "
-                    f"{final_dest.resolve()} (escapes {root_dir})[/red]"
-                )
-                raise typer.Exit(1)
-        if not get_urls:
-            final_dest.mkdir(parents=True, exist_ok=True)
+    final_dest = resolve_dest(
+        dest,
+        directory_template,
+        username=username,
+        profile_pic_only=profile_pic_only,
+        get_urls=get_urls,
+    )
 
     try:
         if profile_pic_only:

@@ -6,8 +6,8 @@ import httpx
 import pytest
 
 from tikstractormf import downloader
-from tikstractormf._internal.downloads import diagnostics as _download_diagnostics
-from tikstractormf._internal.downloads import targets as _download_targets
+from tikstractormf._internal.download import diagnostics as _download_diagnostics
+from tikstractormf._internal.download import targets as _download_targets
 from tikstractormf.models import Media
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from rich.console import Console
 
-from tikstractormf.api import ScrapeReport
+from tikstractormf._internal.scraping.reports import ScrapeReport
 from tikstractormf.downloader import DownloadOutcome, DownloadStatus
 
 console = Console()

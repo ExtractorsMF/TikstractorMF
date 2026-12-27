@@ -30,17 +30,17 @@ from tikstractormf._backend import (
     StreamClient,
     is_transient_error,
 )
-from tikstractormf._internal.downloads.diagnostics import _is_forbidden as _is_forbidden
-from tikstractormf._internal.downloads.diagnostics import _redact_headers as _redact_headers
-from tikstractormf._internal.downloads.diagnostics import (
+from tikstractormf._internal.download.diagnostics import _is_forbidden as _is_forbidden
+from tikstractormf._internal.download.diagnostics import _redact_headers as _redact_headers
+from tikstractormf._internal.download.diagnostics import (
     _save_403_diagnostic as _save_403_diagnostic,
 )
-from tikstractormf._internal.downloads.diagnostics import _status_code as _status_code
-from tikstractormf._internal.downloads.targets import _CDN_HOST_SUFFIXES as _CDN_HOST_SUFFIXES
-from tikstractormf._internal.downloads.targets import CONTENT_DIRS as CONTENT_DIRS
-from tikstractormf._internal.downloads.targets import DownloadClaims as DownloadClaims
-from tikstractormf._internal.downloads.targets import _split_subfolder as _split_subfolder
-from tikstractormf._internal.downloads.targets import is_valid_media_url as is_valid_media_url
+from tikstractormf._internal.download.diagnostics import _status_code as _status_code
+from tikstractormf._internal.download.targets import _CDN_HOST_SUFFIXES as _CDN_HOST_SUFFIXES
+from tikstractormf._internal.download.targets import CONTENT_DIRS as CONTENT_DIRS
+from tikstractormf._internal.download.targets import DownloadClaims as DownloadClaims
+from tikstractormf._internal.download.targets import _split_subfolder as _split_subfolder
+from tikstractormf._internal.download.targets import is_valid_media_url as is_valid_media_url
 from tikstractormf.archive import DownloadLedger, find_existing_for_post
 from tikstractormf.auth import cookie_header_for_url
 from tikstractormf.models import Media, sanitize_filename, sanitize_media_filename
