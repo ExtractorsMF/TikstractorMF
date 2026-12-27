@@ -7,6 +7,7 @@ import random
 import re
 from typing import Any, Protocol
 
+from tikstractormf._internal.parsing.profile import profile_pic_id_from_url
 from tikstractormf._internal.scraping.reports import _warn
 from tikstractormf._parsing import _guess_ext, parse_profile_html
 from tikstractormf.models import Media, Profile, sanitize_filename
@@ -86,7 +87,13 @@ def get_profile(api: ProfileGateway, username: str) -> Profile:
         if pic:
             stem = f"{sanitize_filename(username)}_profile"
             profile_pic_media = Media(
-                id=stem, post_id=stem, index=1, type="image", url=pic, ext=_guess_ext(pic)
+                id=stem,
+                post_id=stem,
+                index=1,
+                type="image",
+                url=pic,
+                ext=_guess_ext(pic),
+                file_id=profile_pic_id_from_url(pic) or "",
             )
         return Profile(
             username=username,

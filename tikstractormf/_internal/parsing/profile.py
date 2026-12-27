@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json as _json
 import re
+from urllib.parse import urlsplit
+
+from tikstractormf.models import sanitize_filename
 
 
 def _pick_best_image(candidates):
@@ -41,3 +44,29 @@ def parse_profile_html(html: str):
         if m:
             pic = _unescape_json_string(m.group(1))
     return pic
+
+
+def profile_pic_id_from_url(url: str | None) -> str | None:
+    """Best-effort stable identifier for a profile picture from its CDN URL."""
+    if not url:
+        return None
+    try:
+        path = urlsplit(url).path
+    except Exception:
+        return None
+    seg = path.rsplit("/", 1)[-1]
+    if not seg:
+        return None
+    stem = seg.rsplit(".", 1)[0] if "." in seg else seg
+    # TikTok/other CDNs may append transform markers after '~' (e.g. ~tplv-...).
+    stem = stem.split("~", 1)[0]
+    parts = [p for p in stem.split("_") if p]
+    numeric = [p for p in parts if p.isdigit() and len(p) >= 8]
+    if numeric:
+        candidate = numeric[1] if len(numeric) >= 2 else numeric[0]
+        if candidate:
+            return candidate
+    clean = sanitize_filename(stem, max_length=180)
+    if len(clean) > 180:
+        clean = clean[:180].strip("_")
+    return clean or None

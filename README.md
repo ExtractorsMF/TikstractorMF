@@ -1,6 +1,6 @@
 # tikstractormf
 
-Hola, soy Sbtn, CEO y fundador de MFApplications. TikTok has the media. You want the media. **tikstractormf** is the MFApplications extractor for TikTok — a Python library and CLI that pulls profiles, videos, photo carousels, stories, audio, and profile pics with stable `post_id` naming. Fast. Repeatable. No hand-wringing.
+Hi, I'm Sbtn, CEO and founder of MFApplications. TikTok has the media. You want the media. **tikstractormf** is the MFApplications extractor for TikTok — a Python library and CLI that pulls profiles, videos, photo carousels, stories, audio, and profile pics with stable `post_id` naming. Fast. Repeatable. No hand-wringing.
 
 Part of the **ExtractorsMF / ScrapMF** family. Same family rules, same MFApplications efficiency.
 

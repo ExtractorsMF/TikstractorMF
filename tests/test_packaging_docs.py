@@ -11,12 +11,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_docker_full_stage_copies_research_scripts():
+def test_docker_image_is_single_alpine_runtime():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM slim AS full" in dockerfile
-    full_stage = dockerfile.split("FROM slim AS full", 1)[1]
-    assert "COPY scripts ./scripts" in full_stage
-    assert "uv run --frozen playwright install chromium" in full_stage
+    assert "FROM python:${PYTHON_VERSION}-alpine" in dockerfile
+    assert "ENTRYPOINT [\"tikstractormf\"]" in dockerfile
+    # Tikstractor normal flow does not need Playwright/Chromium.
+    assert "playwright install chromium" not in dockerfile
+    assert "COPY scripts ./scripts" not in dockerfile
 
 
 def test_project_has_no_unused_changelog_file():
@@ -44,7 +45,7 @@ def test_pyproject_keywords_cover_tiktok_scraper_searches():
         "social-media-downloader",
     ):
         assert expected in keywords
-    assert "TikTok scraper" in text
+    assert "MFApplications TikTok extractor" in text
 
 
 def test_missing_core_curl_cffi_error_points_to_core_install(monkeypatch):
